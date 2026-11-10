@@ -117,3 +117,38 @@ int sysfs_emit_at(char *buf, int at, const char *fmt, ...)
 	va_end(ap);
 	return n;
 }
+
+/* faux devices: a named struct device with no bus (cfg80211 regulatory) */
+#include <linux/slab.h>
+#include <linux/device/faux.h>
+
+static void faux_release(struct device *dev)
+{
+	kfree(container_of(dev, struct faux_device, dev));
+}
+
+struct faux_device *faux_device_create(const char *name, struct device *parent, const void *faux_ops)
+{
+	struct faux_device *f = kzalloc(sizeof(*f), GFP_KERNEL);
+
+	(void)faux_ops;
+	if (!f)
+		return NULL;
+	device_initialize(&f->dev);
+	f->dev.parent = parent;
+	f->dev.release = faux_release;
+	dev_set_name(&f->dev, "%s", name);
+	if (device_add(&f->dev)) {
+		put_device(&f->dev);
+		return NULL;
+	}
+	return f;
+}
+
+void faux_device_destroy(struct faux_device *f)
+{
+	if (!f)
+		return;
+	device_del(&f->dev);
+	put_device(&f->dev);
+}

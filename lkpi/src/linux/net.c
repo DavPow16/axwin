@@ -19,7 +19,8 @@
 #include <lkpi/os.h>
 #include <lkpi/netdev.h>
 
-struct net init_net;
+extern struct sock lkpi_genl_kernel_sock;
+struct net init_net = { .genl_sock = &lkpi_genl_kernel_sock };
 struct kobj_ns_type_operations { int unused; };
 const struct kobj_ns_type_operations net_ns_type_operations;
 
@@ -675,4 +676,40 @@ int dev_mc_del(struct net_device *dev, const unsigned char *addr)
 	if (!err && dev->netdev_ops && dev->netdev_ops->ndo_set_rx_mode)
 		dev->netdev_ops->ndo_set_rx_mode(dev);
 	return err;
+}
+
+/* ---- Ethernet helpers (net/ethernet/eth.c) ---- */
+
+__be16 eth_type_trans(struct sk_buff *skb, struct net_device *dev)
+{
+	const struct ethhdr *eth;
+
+	skb->dev = dev;
+	skb_reset_mac_header(skb);
+	eth = (const struct ethhdr *)skb->data;
+	skb_pull_inline(skb, ETH_HLEN);
+
+	if (unlikely(!ether_addr_equal_64bits(eth->h_dest, dev->dev_addr))) {
+		if (is_multicast_ether_addr(eth->h_dest))
+			skb->pkt_type = is_broadcast_ether_addr(eth->h_dest) ?
+					PACKET_BROADCAST : PACKET_MULTICAST;
+		else
+			skb->pkt_type = PACKET_OTHERHOST;
+	}
+	if (likely(eth_proto_is_802_3(eth->h_proto)))
+		return eth->h_proto;
+	/* 802.3 length field: raw 802.2 LLC */
+	return htons(ETH_P_802_2);
+}
+
+int eth_mac_addr(struct net_device *dev, void *p)
+{
+	struct sockaddr *addr = p;
+
+	if (netif_running(dev))
+		return -EBUSY;
+	if (!is_valid_ether_addr((const u8 *)addr->sa_data))
+		return -EADDRNOTAVAIL;
+	eth_hw_addr_set(dev, (const u8 *)addr->sa_data);
+	return 0;
 }

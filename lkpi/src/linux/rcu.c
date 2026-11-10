@@ -12,6 +12,8 @@
 #include <lkpi/os.h>
 #include "internal.h"
 
+#define LKPI_KFREE_RCU_MAX_OFFSET 4096
+
 static DEFINE_SPINLOCK(lkpi_rcu_lock);
 static struct rcu_head *lkpi_rcu_list;
 static struct rcu_head **lkpi_rcu_tail = &lkpi_rcu_list;
@@ -45,8 +47,8 @@ static void lkpi_rcu_work_fn(struct work_struct *w)
 	synchronize_rcu();
 	for (; list; list = next) {
 		next = list->next;
-		if ((unsigned long)list->func & 1)
-			kfree((void *)((unsigned long)list->func & ~1UL));
+		if ((unsigned long)list->func < LKPI_KFREE_RCU_MAX_OFFSET)
+			kfree((char *)list - (unsigned long)list->func);
 		else
 			list->func(list);
 	}
@@ -68,12 +70,24 @@ void call_rcu(struct rcu_head *head, rcu_callback_t func)
 	lkpi_rcu_enqueue(head);
 }
 
-/* kfree_rcu: tag the object pointer (>= 8-byte aligned) in ->func */
+/*
+ * kfree_rcu: ->func holds the offset of the rcu_head inside the object,
+ * as in the kernel. Offsets are small and code addresses never are, so
+ * the two cannot be confused (function addresses need not be aligned, so
+ * tagging a low bit would not be safe).
+ */
 void lkpi_kfree_rcu(struct rcu_head *head, void *ptr)
 {
+	unsigned long off;
+
 	if (!ptr)
 		return;
-	head->func = (rcu_callback_t)((unsigned long)ptr | 1);
+	off = (unsigned long)((char *)head - (char *)ptr);
+	if (WARN_ON_ONCE(off >= LKPI_KFREE_RCU_MAX_OFFSET)) {
+		lkpi_kfree_rcu_mightsleep(ptr);
+		return;
+	}
+	head->func = (rcu_callback_t)off;
 	lkpi_rcu_enqueue(head);
 }
 

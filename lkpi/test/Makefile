@@ -7,8 +7,17 @@ HCC    ?= gcc
 LINUX_SRCS := $(wildcard $(TOPDIR)/lkpi/src/linux/*.c)
 LINUX_OBJS := $(addprefix $(OUT)/,$(notdir $(LINUX_SRCS:.c=.o)))
 
-# generic C crypto library behind lkpi's crypto API shim
-CRYPTO_OBJS := $(addprefix $(OUT)/lib/crypto/,aes.o gf128hash.o arc4.o utils.o memneq.o)
+# library code under lkpi: crypto (crypto API shim), nlattr (genetlink)
+CRYPTO_OBJS := $(addprefix $(OUT)/lib/crypto/,aes.o gf128hash.o arc4.o utils.o memneq.o) \
+               $(OUT)/lib/nlattr.o
+
+# the whole stack (stackprobe): same lists as the driver
+include $(TOPDIR)/build/wireless/objs.mk
+STACK_HOST_OBJS := $(addprefix $(OUT)/cfg80211/,$(addsuffix .o,$(CFG80211_OBJS))) \
+                   $(addprefix $(OUT)/mac80211/,$(addsuffix .o,$(MAC80211_OBJS))) \
+                   $(addprefix $(OUT)/mvm/,$(addsuffix .o,$(MVM_OBJS))) \
+                   $(addprefix $(OUT)/lib/,rhashtable.o rbtree.o) \
+                   $(OUT)/scantest.o
 
 include $(TOPDIR)/build/iwlwifi/objs.mk
 # alive.o first, as in the driver link: initcall order must not depend on it
@@ -26,7 +35,7 @@ LCFLAGS := -MMD -MP -m32 -std=gnu11 -fms-extensions -O1 -g -fno-omit-frame-point
            -Werror=implicit-function-declaration -fsanitize=undefined \
            -fno-sanitize=alignment,shift -fno-sanitize-recover=all -fno-strict-overflow
 
-all: $(OUT)/selftest $(OUT)/probe
+all: $(OUT)/selftest $(OUT)/probe $(OUT)/stackprobe
 
 $(OUT)/%.o: $(TOPDIR)/lkpi/src/linux/%.c
 	@mkdir -p $(OUT)
@@ -35,6 +44,21 @@ $(OUT)/%.o: $(TOPDIR)/lkpi/src/linux/%.c
 $(OUT)/lib/%.o: $(TOPDIR)/upstream/lib/%.c
 	@mkdir -p $(dir $@)
 	$(HCC) $(LCFLAGS) -DLKPI_MODULE_LEVEL=d -c -o $@ $<
+
+$(OUT)/cfg80211/%.o: $(TOPDIR)/upstream/net/wireless/%.c
+	@mkdir -p $(dir $@)
+	$(HCC) $(LCFLAGS) -Wno-override-init -I$(TOPDIR)/upstream/net/wireless -DLKPI_MODULE_LEVEL=e -c -o $@ $<
+
+$(OUT)/mac80211/%.o: $(TOPDIR)/upstream/net/mac80211/%.c
+	@mkdir -p $(dir $@)
+	$(HCC) $(LCFLAGS) -Wno-override-init -I$(TOPDIR)/upstream/net/mac80211 -DLKPI_MODULE_LEVEL=f -c -o $@ $<
+
+$(OUT)/mvm/%.o: $(TOPDIR)/upstream/iwlwifi/mvm/%.c
+	@mkdir -p $(dir $@)
+	$(HCC) $(LCFLAGS) -Wno-override-init -I$(TOPDIR)/upstream/iwlwifi -DLKPI_MODULE_LEVEL=n -c -o $@ $<
+
+$(OUT)/scantest.o: $(TOPDIR)/kernel/axwin/scantest.c
+	$(HCC) $(LCFLAGS) -DLKPI_MODULE_LEVEL=o -c -o $@ $<
 
 $(OUT)/selftest.o: selftest.c
 	@mkdir -p $(OUT)
@@ -67,10 +91,18 @@ $(OUT)/selftest: $(LINUX_OBJS) $(CRYPTO_OBJS) $(OUT)/selftest.o $(OUT)/selftest_
 $(OUT)/probe: $(LINUX_OBJS) $(CRYPTO_OBJS) $(IWL_HOST_OBJS) $(OUT)/probe_main.o $(OUT)/host_os.o
 	$(HCC) -m32 -no-pie -fsanitize=undefined -fno-sanitize-recover=all -o $@ $^ -pthread
 
+# the real op mode and wireless stack instead of the alive test
+$(OUT)/stackprobe: $(LINUX_OBJS) $(CRYPTO_OBJS) $(STACK_HOST_OBJS) $(OUT)/iwlwifi-intx.o \
+		$(addprefix $(OUT)/iwlwifi/,$(IWL_OBJS)) $(OUT)/probe_main.o $(OUT)/host_os.o
+	$(HCC) -m32 -no-pie -fsanitize=undefined -fno-sanitize-recover=all -o $@ $^ -pthread
+
 FW_DIR ?= $(TOPDIR)/../fw
 
-run: $(OUT)/selftest $(OUT)/probe
+run: $(OUT)/selftest $(OUT)/probe $(OUT)/stackprobe
 	$(OUT)/selftest
+	# full stack (iwlmvm, mac80211, cfg80211, nl80211, scantest) on the fake
+	# AX210: genetlink self-check, then INIT firmware times out (no DMA)
+	LKPI_FW_DIR=$(FW_DIR) $(OUT)/stackprobe
 	LKPI_FW_DIR=$(FW_DIR) $(OUT)/probe
 	# 7260 (MVM, gen1 transport) and 6205 (DVM): firmware upload needs
 	# real DMA, so these stop at "Failed to load firmware chunk".

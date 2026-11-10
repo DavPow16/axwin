@@ -16,6 +16,7 @@
 #define CONFIG_ARCH_DMA_ADDR_T_64BIT 1
 #define CONFIG_HZ 1000
 #define CONFIG_PCI 1
+#define CONFIG_NET 1		/* netlink attribute building in lib/nlattr.c */
 #define CONFIG_NR_CPUS 32
 
 /* wireless stack */

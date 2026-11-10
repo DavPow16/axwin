@@ -1,0 +1,109 @@
+; axwin.inf - Linux wireless stack test driver for Intel Wi-Fi cards
+; (32-bit Windows XP and later)
+;
+; Not a network driver yet: there is no NDIS miniport, so Windows sees no
+; network adapter. The driver runs the full Linux stack (iwlwifi, iwlmvm,
+; mac80211, cfg80211), brings up wlan0 and scans three times, listing
+; the networks it finds. Watch with Sysinternals DebugView ("Capture
+; Kernel") or WinDbg.
+;
+; Put the firmware for your card (from linux-firmware, unmodified) in
+; the same folder as this INF before installing. It is copied to
+; %SystemRoot%\System32\drivers\axwin\.
+;
+;   AX210      iwlwifi-ty-a0-gf-a0-89.ucode + iwlwifi-ty-a0-gf-a0.pnvm
+;   AX200      iwlwifi-cc-a0-77.ucode
+;   7260       iwlwifi-7260-17.ucode
+;
+; plus regulatory.db (from wireless-regdb) for all cards. The 6205 needs
+; the iwldvm op mode, which this driver does not include yet.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider    = %Provider%
+DriverVer   = 11/10/2026,0.3.0.0
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+axwin.sys                     = 1
+regulatory.db                 = 1
+iwlwifi-ty-a0-gf-a0-89.ucode  = 1
+iwlwifi-ty-a0-gf-a0.pnvm      = 1
+iwlwifi-cc-a0-77.ucode        = 1
+iwlwifi-7260-17.ucode         = 1
+
+[DestinationDirs]
+Driver.Files   = 12
+Fw.AX210       = 12,axwin
+Fw.AX200       = 12,axwin
+Fw.7260        = 12,axwin
+Fw.Common      = 12,axwin
+
+[Manufacturer]
+%Mfg% = Models, NTx86
+
+[Models.NTx86]
+%AX210.Desc% = Install.AX210, PCI\VEN_8086&DEV_2725
+%AX200.Desc% = Install.AX200, PCI\VEN_8086&DEV_2723
+%7260.Desc%  = Install.7260,  PCI\VEN_8086&DEV_08B1
+%7260.Desc%  = Install.7260,  PCI\VEN_8086&DEV_08B2
+
+; ---- one install section per card, each copying only its firmware ----
+
+[Install.AX210.NT]
+CopyFiles = Driver.Files, Fw.AX210, Fw.Common
+AddReg    = DebugFilter.AddReg
+[Install.AX210.NT.Services]
+AddService = axwin, 0x00000002, Service.Install
+
+[Install.AX200.NT]
+CopyFiles = Driver.Files, Fw.AX200, Fw.Common
+AddReg    = DebugFilter.AddReg
+[Install.AX200.NT.Services]
+AddService = axwin, 0x00000002, Service.Install
+
+[Install.7260.NT]
+CopyFiles = Driver.Files, Fw.7260, Fw.Common
+AddReg    = DebugFilter.AddReg
+[Install.7260.NT.Services]
+AddService = axwin, 0x00000002, Service.Install
+
+[Driver.Files]
+axwin.sys
+
+[Fw.AX210]
+iwlwifi-ty-a0-gf-a0-89.ucode
+iwlwifi-ty-a0-gf-a0.pnvm
+
+[Fw.AX200]
+iwlwifi-cc-a0-77.ucode
+
+[Fw.7260]
+iwlwifi-7260-17.ucode
+
+[Fw.Common]
+regulatory.db
+
+[Service.Install]
+DisplayName   = %Svc.Desc%
+ServiceType   = 1               ; SERVICE_KERNEL_DRIVER
+StartType     = 3               ; SERVICE_DEMAND_START
+ErrorControl  = 1               ; SERVICE_ERROR_NORMAL
+ServiceBinary = %12%\axwin.sys
+
+[DebugFilter.AddReg]
+; Vista and later filter kernel debug output; let ours through.
+HKLM, "SYSTEM\CurrentControlSet\Control\Session Manager\Debug Print Filter", "IHVNETWORK", 0x00010001, 0xf
+
+[Strings]
+Provider   = "axwin project"
+Mfg        = "Intel (axwin stack test)"
+AX210.Desc = "Intel Wi-Fi 6E AX210 (axwin stack test)"
+AX200.Desc = "Intel Wi-Fi 6 AX200 (axwin stack test)"
+7260.Desc  = "Intel Dual Band Wireless-AC 7260 (axwin stack test)"
+Svc.Desc   = "axwin Intel Wi-Fi (Linux stack test)"
+DiskName   = "axwin stack test"

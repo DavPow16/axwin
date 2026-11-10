@@ -71,7 +71,8 @@ typedef u64 resource_size_t;
 	unsigned long name[((bits) + 8 * sizeof(long) - 1) / (8 * sizeof(long))]
 
 typedef struct { int counter; } atomic_t;
-typedef struct { s64 counter; } atomic64_t;
+/* 8-aligned so GCC can inline cmpxchg8b instead of calling libatomic */
+typedef struct { s64 __attribute__((aligned(8))) counter; } atomic64_t;
 typedef atomic_t atomic_long_t;
 
 struct list_head { struct list_head *next, *prev; };

@@ -969,3 +969,57 @@ u64 mul_u64_u64_div_u64(u64 a, u64 b, u64 c)
 	}
 	return q;
 }
+
+unsigned long *bitmap_zalloc(unsigned int nbits, gfp_t flags)
+{
+	return kcalloc(BITS_TO_LONGS(nbits), sizeof(unsigned long), flags);
+}
+
+void bitmap_free(const unsigned long *bitmap)
+{
+	kfree(bitmap);
+}
+
+/* CRC-32 (IEEE 802.3), bitwise table built on first use */
+static u32 crc32_le_tab[256], crc32_be_tab[256];
+static bool crc32_tab_ready;
+
+static void crc32_init_tables(void)
+{
+	u32 i, j, c;
+
+	for (i = 0; i < 256; i++) {
+		c = i;
+		for (j = 0; j < 8; j++)
+			c = (c >> 1) ^ (c & 1 ? 0xedb88320 : 0);
+		crc32_le_tab[i] = c;
+		c = i << 24;
+		for (j = 0; j < 8; j++)
+			c = (c << 1) ^ (c & 0x80000000 ? 0x04c11db7 : 0);
+		crc32_be_tab[i] = c;
+	}
+	smp_wmb();
+	WRITE_ONCE(crc32_tab_ready, true);
+}
+
+u32 crc32_le(u32 crc, const void *p, size_t len)
+{
+	const u8 *b = p;
+
+	if (!READ_ONCE(crc32_tab_ready))
+		crc32_init_tables();	/* idempotent: racing callers write the same values */
+	while (len--)
+		crc = (crc >> 8) ^ crc32_le_tab[(crc ^ *b++) & 0xff];
+	return crc;
+}
+
+u32 crc32_be(u32 crc, const void *p, size_t len)
+{
+	const u8 *b = p;
+
+	if (!READ_ONCE(crc32_tab_ready))
+		crc32_init_tables();
+	while (len--)
+		crc = (crc << 8) ^ crc32_be_tab[((crc >> 24) ^ *b++) & 0xff];
+	return crc;
+}
