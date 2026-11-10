@@ -1,0 +1,23 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#ifndef LKPI_LINUX_DMI_H
+#define LKPI_LINUX_DMI_H
+
+#include <linux/types.h>
+#include <linux/mod_devicetable.h>
+enum dmi_field {
+	DMI_NONE, DMI_BIOS_VENDOR, DMI_BIOS_VERSION, DMI_BIOS_DATE,
+	DMI_BIOS_RELEASE, DMI_EC_FIRMWARE_RELEASE, DMI_SYS_VENDOR,
+	DMI_PRODUCT_NAME, DMI_PRODUCT_VERSION, DMI_PRODUCT_SERIAL,
+	DMI_PRODUCT_UUID, DMI_PRODUCT_SKU, DMI_PRODUCT_FAMILY,
+	DMI_BOARD_VENDOR, DMI_BOARD_NAME, DMI_BOARD_VERSION,
+	DMI_BOARD_SERIAL, DMI_BOARD_ASSET_TAG, DMI_CHASSIS_VENDOR,
+	DMI_CHASSIS_TYPE, DMI_CHASSIS_VERSION, DMI_CHASSIS_SERIAL,
+	DMI_CHASSIS_ASSET_TAG, DMI_STRING_MAX, DMI_OEM_STRING,
+};
+/* SMBIOS lookups: not wired up (yet); behave like a machine with no DMI. */
+static inline int dmi_check_system(const struct dmi_system_id *list) { (void)list; return 0; }
+static inline const char *dmi_get_system_info(int field) { (void)field; return NULL; }
+static inline bool dmi_match(enum dmi_field f, const char *str) { (void)f; (void)str; return false; }
+static inline const struct dmi_system_id *dmi_first_match(const struct dmi_system_id *list) { (void)list; return NULL; }
+
+#endif
