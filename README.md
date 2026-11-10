@@ -1,8 +1,8 @@
 # axwin — Intel Wi-Fi (iwlwifi) for 32-bit Windows XP and later
 
 An open-source (GPL-2.0) Windows driver for Intel wireless cards, built by
-running the **unmodified Linux `iwlwifi` driver** on top of a Linux kernel
-API shim, the same approach FreeBSD takes with LinuxKPI. The first target
+running the **unmodified Linux `iwlwifi` driver** and the Linux 802.11 stack
+(mac80211, cfg80211, nl80211) on top of a Linux kernel API shim, the same approach FreeBSD takes with LinuxKPI. The first target
 is the AX210 on 32-bit Windows XP. Every card the `iwlwifi` MVM op mode
 supports (7260 → AX211) comes along with it.
 
@@ -11,6 +11,8 @@ supports (7260 → AX211) comes along with it.
 ```
 upstream/              Pinned Linux sources, copied verbatim (never edited)
   iwlwifi/             drivers/net/wireless/intel/iwlwifi
+  net/                 net/wireless (cfg80211, nl80211), net/mac80211
+  lib/                 nlattr, rhashtable, rbtree, crypto library (AES/CCM/GCM…)
   include/             802.11 headers + pure-macro kernel headers
   VERSION              kernel version and commit
 lkpi/include/linux/…   Linux API shim headers (take priority over upstream/include)
@@ -20,6 +22,7 @@ lkpi/src/linux/        Shim runtime written as Linux-side C
 lkpi/test/             Host (32-bit Linux) unit tests + fake-device probe test
 kernel/hello/          Toolchain smoke-test driver
 kernel/bringup/        axbringup.sys: WDM bring-up driver + "alive" test op mode
+kernel/axwin/          axwin.sys: full stack + scantest (nl80211 scan test front end)
 build/                 Build rules (kdriver.mk = Windows side, lkpi.mk = Linux side)
 tools/pecheck.py       Verifies a .sys only imports what the target Windows exports
 tools/winapi/          Export lists (ReactOS .spec files, NT 5.x ABI)
@@ -33,6 +36,7 @@ and for the tests a 32-bit host compiler (`gcc-multilib`).
 
 ```sh
 make                       # out/hello/axhello.sys, out/bringup/axbringup.sys
+make -C kernel/axwin       # out/axwin/axwin.sys (full stack)
 make check FW_DIR=<dir>    # + ABI check, unit tests, fake-device probe test
 ```
 
@@ -133,9 +137,12 @@ The bring-up driver does nothing else: there is no network interface yet.
 | Shim headers; iwlwifi core + PCIe + MVM configs + `fw/` (38 files) build with 0 warnings | done |
 | Shim runtime: all 133 symbols iwlwifi needs; links with no undefined symbols | done |
 | Host unit tests + fake-device probe test (no leaks) | done |
-| `axbringup.sys` (WDM) + alive test op mode, XP import check passes | done, **untested on hardware** |
-| cfg80211 / mac80211 port (station mode only) | next |
-| `mvm/` op mode | later |
+| `axbringup.sys` (WDM) + alive test op mode | firmware ALIVE on 7260 and AX210 (XP) |
+| cfg80211 / nl80211 / mac80211 / `mvm/` build unmodified; full driver links (54 XP imports) | done |
+| genetlink without sockets (`lkpi/genl.h`): the front end's control path | done, host-tested |
+| `axwin.sys` + scantest: bring up wlan0, scan via nl80211 | **testing on hardware** |
+| Host test of the whole stack (stackprobe; INIT firmware times out on the fake device) | done |
+| iwldvm op mode (6000-series and older) | later |
 | NDIS 5.1 layer (XP) | later |
 | NDIS 6 Native Wi-Fi layer (Vista–10) | later |
 
@@ -156,8 +163,13 @@ The bring-up driver does nothing else: there is no network interface yet.
 * `DEFINE_PER_CPU` is a plain global for now.
 * DMI, ACPI, UEFI and debugfs are stubs. Platform SAR and regulatory
   tables are ignored, which may keep 6 GHz disabled.
-* `lkpi/src/linux/cfg80211-early.c` holds three cfg80211 functions until
-  `net/wireless` is ported.
+* `get_random_bytes()` is xoshiro mixed with the TSC: fine for the stack's
+  own needs (scan MAC randomization, sequence numbers), **not** for key
+  exchange. The supplicant must use a real CSPRNG.
+* Software crypto (`ccm(aes)`, `gcm(aes)`, `ctr(aes)`) maps onto the
+  kernel's generic C crypto library; hardware does CCMP/GCMP normally.
+* Wireless extensions, debugfs, LEDs, thermal zones, PTP and WoWLAN are not
+  built.
 * **Firmware version.** Linux 7.4 accepts exactly API 89 for the AX210
   (`iwlwifi-ty-a0-gf-a0-89.ucode`). Updating `upstream/` will move this
   requirement.
