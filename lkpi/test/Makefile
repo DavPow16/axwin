@@ -11,7 +11,7 @@ include $(TOPDIR)/build/iwlwifi/objs.mk
 IWL_HOST_OBJS := $(addprefix $(OUT)/iwlwifi/,$(IWL_OBJS)) $(OUT)/alive.o
 
 # same dialect and headers as the driver build, host 32-bit ABI
-LCFLAGS := -MMD -MP -m32 -std=gnu11 -O1 -g -mno-ms-bitfields -fno-strict-aliasing \
+LCFLAGS := -MMD -MP -m32 -std=gnu11 -O1 -g -fno-omit-frame-pointer -mno-ms-bitfields -fno-strict-aliasing \
            -fno-common -ffreestanding -fno-pie \
            -include $(TOPDIR)/lkpi/include/lkpi/config.h -nostdinc \
            -isystem $(shell $(HCC) -m32 -print-file-name=include) \
@@ -58,6 +58,15 @@ FW_DIR ?= $(TOPDIR)/../fw
 run: $(OUT)/selftest $(OUT)/probe
 	$(OUT)/selftest
 	LKPI_FW_DIR=$(FW_DIR) $(OUT)/probe
+	# 7260 (MVM, gen1 transport) and 6205 (DVM): firmware upload needs
+	# real DMA, so these stop at "Failed to load firmware chunk".
+	PROBE_DEV=08B1 PROBE_SUB=4070 PROBE_HWREV=144 PROBE_RFID=0 \
+		LKPI_FW_DIR=$(FW_DIR) $(OUT)/probe
+	# DVM: iwl_trans_op_mode_leave() clears conf.cmd_queue (4 on DVM)
+	# before the TX queues are freed, so the 32 command buffers of
+	# queue 4 are never freed on unbind. Upstream behaviour.
+	PROBE_DEV=0082 PROBE_SUB=1301 PROBE_HWREV=100 PROBE_RFID=0 PROBE_MAX_LEAK=32 \
+		LKPI_FW_DIR=$(FW_DIR) $(OUT)/probe
 
 -include $(shell find $(OUT) -name "*.d" 2>/dev/null)
 

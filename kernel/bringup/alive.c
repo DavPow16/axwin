@@ -1,10 +1,12 @@
 /*
  * "alive" test op mode for hardware bring-up.
  *
- * Registers under the MVM op-mode name, so iwlwifi starts it after the
- * firmware file is parsed. It configures the transport, boots the
- * firmware image and waits for the ALIVE notification, then logs the
- * result and powers the device down again. No mac80211 involved.
+ * Registers under both op-mode names iwlwifi knows ("iwlmvm" for the
+ * 7260 and later, "iwldvm" for the older 1000-6000 series), so it is
+ * started after the firmware file is parsed. It configures the
+ * transport, boots the firmware image and waits for the ALIVE
+ * notification, then logs the result and powers the device down again.
+ * No mac80211 involved.
  *
  * Linux-side code: built with the iwlwifi include paths.
  * SPDX-License-Identifier: GPL-2.0-only
@@ -21,16 +23,37 @@
 #include "fw/api/commands.h"
 #include "fw/api/txq.h"
 #include "fw/api/rx.h"
+#include "fw/file.h"
+
+/* DVM-era values (dvm/commands.h), not exported by a shared header */
+#define AXW_DVM_CMD_QUEUE	4	/* IWL_DEFAULT_CMD_QUEUE_NUM */
+#define AXW_DVM_CMD_FIFO	7	/* IWLAGN_CMD_FIFO_NUM */
+
+struct axw_dvm_alive {		/* struct iwl_alive_resp */
+	u8 ucode_minor;
+	u8 ucode_major;
+	__le16 reserved1;
+	u8 sw_rev[8];
+	u8 ver_type;
+	u8 ver_subtype;
+	__le16 reserved2;
+	__le32 log_event_table_ptr;
+	__le32 error_event_table_ptr;
+	__le32 timestamp;
+	__le32 is_valid;
+} __packed;
 
 #define ALIVE_TIMEOUT	(2 * HZ)
 
 struct axw_alive {
+	bool dvm;
 	struct iwl_trans *trans;
 	const struct iwl_fw *fw;
 	struct iwl_notif_wait_data notif_wait;
 };
 
 struct axw_alive_result {
+	bool dvm;
 	bool seen;
 	u16 status, flags;
 	u32 lmac_major, lmac_minor;
@@ -51,7 +74,18 @@ static bool axw_alive_fn(struct iwl_notif_wait_data *notif_wait,
 	(void)notif_wait;
 	r->seen = true;
 	r->len = len;
-	if (len >= sizeof(*a)) {
+	if (r->dvm) {
+		const struct axw_dvm_alive *d = (const void *)pkt->data;
+
+		if (len >= sizeof(*d)) {
+			/* DVM firmware has no status word; is_valid == 1 means OK */
+			r->status = le32_to_cpu(d->is_valid) == 1 ? IWL_ALIVE_STATUS_OK
+								  : IWL_ALIVE_STATUS_ERR;
+			r->flags = d->ver_subtype;
+			r->lmac_major = d->ucode_major;
+			r->lmac_minor = d->ucode_minor;
+		}
+	} else if (len >= sizeof(*a)) {
 		r->status = le16_to_cpu(a->status);
 		r->flags = le16_to_cpu(a->flags);
 		r->lmac_major = le32_to_cpu(a->lmac_data.ucode_major);
@@ -64,7 +98,7 @@ static int axw_run_alive_test(struct axw_alive *a)
 {
 	static const u16 alive_cmd[] = { UCODE_ALIVE_NTFY };
 	struct iwl_notification_wait alive_wait;
-	struct axw_alive_result r = {};
+	struct axw_alive_result r = { .dvm = a->dvm };
 	struct iwl_trans *trans = a->trans;
 	enum iwl_ucode_type type;
 	int ret;
@@ -104,37 +138,65 @@ static int axw_run_alive_test(struct axw_alive *a)
 	return ret;
 }
 
-static struct iwl_op_mode *axw_start(struct iwl_trans *trans, const struct iwl_rf_cfg *cfg,
-				     const struct iwl_fw *fw, struct dentry *dbgfs_dir)
+static struct iwl_op_mode *axw_start_common(struct iwl_trans *trans, const struct iwl_fw *fw,
+					    const struct iwl_op_mode_ops *ops, bool dvm)
 {
 	struct iwl_op_mode *op_mode;
 	struct axw_alive *a;
 
-	(void)cfg; (void)dbgfs_dir;
 	op_mode = kzalloc(sizeof(*op_mode) + sizeof(*a), GFP_KERNEL);
 	if (!op_mode)
 		return ERR_PTR(-ENOMEM);
-	op_mode->ops = &axw_alive_ops;
+	op_mode->ops = ops;
 	a = AXW(op_mode);
+	a->dvm = dvm;
 	a->trans = trans;
 	a->fw = fw;
 
-	IWL_INFO(trans, "axwin: firmware %s, starting alive test\n", fw->fw_version);
+	IWL_INFO(trans, "axwin: %s firmware %s, starting alive test\n",
+		 dvm ? "DVM" : "MVM", fw->fw_version);
 
 	trans->conf.rx_buf_size = IWL_AMSDU_4K;
-	trans->conf.wide_cmd_header = true;
-	trans->conf.cmd_queue = IWL_MVM_DQA_CMD_QUEUE;
-	trans->conf.cmd_fifo = IWL_MVM_TX_FIFO_CMD;
-	trans->conf.scd_set_active = true;
 	trans->conf.rx_mpdu_cmd = REPLY_RX_MPDU_CMD;
-	trans->conf.rx_mpdu_cmd_hdr_size =
-		trans->mac_cfg->device_family >= IWL_DEVICE_FAMILY_AX210 ?
-		sizeof(struct iwl_rx_mpdu_desc) : IWL_RX_DESC_SIZE_V1;
+	if (dvm) {
+		/* as in dvm/main.c */
+		trans->conf.cmd_queue = AXW_DVM_CMD_QUEUE;
+		trans->conf.cmd_fifo = AXW_DVM_CMD_FIFO;
+		trans->conf.rx_mpdu_cmd_hdr_size = sizeof(struct iwl_rx_mpdu_res_start);
+	} else {
+		/* as in mvm/ops.c */
+		trans->conf.wide_cmd_header = true;
+		trans->conf.cmd_queue = IWL_MVM_DQA_CMD_QUEUE;
+		trans->conf.cmd_fifo = IWL_MVM_TX_FIFO_CMD;
+		trans->conf.scd_set_active = true;
+		if (trans->mac_cfg->mq_rx_supported)
+			trans->conf.rx_mpdu_cmd_hdr_size =
+				trans->mac_cfg->device_family >= IWL_DEVICE_FAMILY_AX210 ?
+				sizeof(struct iwl_rx_mpdu_desc) : IWL_RX_DESC_SIZE_V1;
+		else
+			trans->conf.rx_mpdu_cmd_hdr_size = sizeof(struct iwl_rx_mpdu_res_start);
+	}
 	iwl_trans_op_mode_enter(trans, op_mode);
 	iwl_notification_wait_init(&a->notif_wait);
 
 	axw_run_alive_test(a);	/* result is in the log; keep the op mode bound */
 	return op_mode;
+}
+
+static const struct iwl_op_mode_ops axw_dvm_ops;
+
+static struct iwl_op_mode *axw_start_mvm(struct iwl_trans *trans, const struct iwl_rf_cfg *cfg,
+					 const struct iwl_fw *fw, struct dentry *dbgfs_dir)
+{
+	(void)cfg; (void)dbgfs_dir;
+	return axw_start_common(trans, fw, &axw_alive_ops, false);
+}
+
+static struct iwl_op_mode *axw_start_dvm(struct iwl_trans *trans, const struct iwl_rf_cfg *cfg,
+					 const struct iwl_fw *fw, struct dentry *dbgfs_dir)
+{
+	(void)cfg; (void)dbgfs_dir;
+	return axw_start_common(trans, fw, &axw_dvm_ops, true);
 }
 
 static void axw_stop(struct iwl_op_mode *op_mode)
@@ -184,32 +246,82 @@ static void axw_nic_error(struct iwl_op_mode *op_mode, enum iwl_fw_error_type ty
 	iwl_abort_notification_waits(&AXW(op_mode)->notif_wait);
 }
 
+/*
+ * Radio configuration from the firmware's PHY config TLV, as in
+ * iwl_mvm_nic_config(). The AX210 and later do not need it. For DVM the
+ * values come from the EEPROM, which this test does not read; the INIT
+ * firmware boots without them.
+ */
 static void axw_nic_config(struct iwl_op_mode *op_mode)
 {
-	(void)op_mode;
+	struct axw_alive *a = AXW(op_mode);
+	struct iwl_trans *trans = a->trans;
+	u32 phy = a->fw->phy_config, reg_val;
+
+	if (a->dvm || trans->mac_cfg->device_family >= IWL_DEVICE_FAMILY_AX210)
+		return;
+
+	reg_val = CSR_HW_REV_STEP_DASH(trans->info.hw_rev);
+	reg_val |= ((phy & FW_PHY_CFG_RADIO_TYPE) >> FW_PHY_CFG_RADIO_TYPE_POS)
+			<< CSR_HW_IF_CONFIG_REG_POS_PHY_TYPE;
+	reg_val |= ((phy & FW_PHY_CFG_RADIO_STEP) >> FW_PHY_CFG_RADIO_STEP_POS)
+			<< CSR_HW_IF_CONFIG_REG_POS_PHY_STEP;
+	reg_val |= ((phy & FW_PHY_CFG_RADIO_DASH) >> FW_PHY_CFG_RADIO_DASH_POS)
+			<< CSR_HW_IF_CONFIG_REG_POS_PHY_DASH;
+	if (trans->mac_cfg->device_family < IWL_DEVICE_FAMILY_8000)
+		reg_val |= CSR_HW_IF_CONFIG_REG_BIT_RADIO_SI;
+
+	iwl_trans_set_bits_mask(trans, CSR_HW_IF_CONFIG_REG,
+				CSR_HW_IF_CONFIG_REG_MSK_MAC_STEP_DASH |
+				CSR_HW_IF_CONFIG_REG_MSK_PHY_TYPE |
+				CSR_HW_IF_CONFIG_REG_MSK_PHY_STEP |
+				CSR_HW_IF_CONFIG_REG_MSK_PHY_DASH |
+				CSR_HW_IF_CONFIG_REG_BIT_RADIO_SI |
+				CSR_HW_IF_CONFIG_REG_BIT_MAC_SI |
+				CSR_HW_IF_CONFIG_REG_D3_DEBUG,
+				reg_val);
+
+	/* W/A from mvm: keep ME ownership after early PCIe power-off */
+	if (!trans->mac_cfg->base->apmg_not_supported)
+		iwl_trans_set_bits_mask_prph(trans, APMG_PS_CTRL_REG,
+					     APMG_PS_CTRL_EARLY_PWR_OFF_RESET_DIS,
+					     ~APMG_PS_CTRL_EARLY_PWR_OFF_RESET_DIS);
 }
 
+#define AXW_COMMON_OPS							\
+	.stop = axw_stop,						\
+	.rx = axw_rx,							\
+	.rx_rss = axw_rx_rss,						\
+	.queue_full = axw_queue_noop,					\
+	.queue_not_full = axw_queue_noop,				\
+	.hw_rf_kill = axw_hw_rf_kill,					\
+	.free_skb = axw_free_skb,					\
+	.nic_error = axw_nic_error,					\
+	.nic_config = axw_nic_config
+
+static const struct iwl_op_mode_ops axw_dvm_ops = {
+	.start = axw_start_dvm,
+	AXW_COMMON_OPS,
+};
+
 static const struct iwl_op_mode_ops axw_alive_ops = {
-	.start = axw_start,
-	.stop = axw_stop,
-	.rx = axw_rx,
-	.rx_rss = axw_rx_rss,
-	.queue_full = axw_queue_noop,
-	.queue_not_full = axw_queue_noop,
-	.hw_rf_kill = axw_hw_rf_kill,
-	.free_skb = axw_free_skb,
-	.nic_error = axw_nic_error,
-	.nic_config = axw_nic_config,
+	.start = axw_start_mvm,
+	AXW_COMMON_OPS,
 };
 
 static int __init axw_alive_init(void)
 {
-	return iwl_opmode_register("iwlmvm", &axw_alive_ops);
+	int ret = iwl_opmode_register("iwlmvm", &axw_alive_ops);
+
+	if (!ret)
+		ret = iwl_opmode_register("iwldvm", &axw_dvm_ops);
+	return ret;
 }
 module_init(axw_alive_init);
 
 static void __exit axw_alive_exit(void)
 {
+	iwl_opmode_deregister("iwldvm");
 	iwl_opmode_deregister("iwlmvm");
 }
 module_exit(axw_alive_exit);

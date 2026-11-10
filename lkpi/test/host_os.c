@@ -28,6 +28,53 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 /* ---- memory ---- */
 int lkpi_test_live_allocs;	/* pool + contiguous blocks outstanding */
 
+/* leak tracking: who allocated each live block (2 frames up) */
+#define TRACK_MAX 65536
+static struct { void *p; void *caller[3]; } track[TRACK_MAX];
+static pthread_mutex_t track_lock = PTHREAD_MUTEX_INITIALIZER;
+int lkpi_test_track;
+
+static void track_add(void *p, void *c0, void *c1, void *c2)
+{
+	int i;
+
+	if (!lkpi_test_track)
+		return;
+	pthread_mutex_lock(&track_lock);
+	for (i = 0; i < TRACK_MAX; i++)
+		if (!track[i].p) {
+			track[i].p = p;
+			track[i].caller[0] = c0;
+			track[i].caller[1] = c1;
+			track[i].caller[2] = c2;
+			break;
+		}
+	pthread_mutex_unlock(&track_lock);
+}
+
+static void track_del(void *p)
+{
+	int i;
+
+	pthread_mutex_lock(&track_lock);
+	for (i = 0; i < TRACK_MAX; i++)
+		if (track[i].p == p) {
+			track[i].p = NULL;
+			break;
+		}
+	pthread_mutex_unlock(&track_lock);
+}
+
+void lkpi_test_dump_leaks(void)
+{
+	int i;
+
+	for (i = 0; i < TRACK_MAX; i++)
+		if (track[i].p)
+			fprintf(stderr, "leak %p from %p <- %p <- %p\n", track[i].p,
+				track[i].caller[0], track[i].caller[1], track[i].caller[2]);
+}
+
 void *lkpi_os_pool_alloc(lkpi_os_size_t size)
 {
 	void *p = NULL;
@@ -35,13 +82,17 @@ void *lkpi_os_pool_alloc(lkpi_os_size_t size)
 	if (posix_memalign(&p, size >= 4096 ? 4096 : 8, size ? size : 1))
 		return NULL;
 	__atomic_add_fetch(&lkpi_test_live_allocs, 1, __ATOMIC_RELAXED);
+	track_add(p, __builtin_return_address(0), __builtin_return_address(1),
+		  __builtin_return_address(2));
 	memset(p, 0xa5, size);		/* catch use of uninitialized memory */
 	return p;
 }
 void lkpi_os_pool_free(void *p)
 {
-	if (p)
+	if (p) {
 		__atomic_sub_fetch(&lkpi_test_live_allocs, 1, __ATOMIC_RELAXED);
+		track_del(p);
+	}
 	free(p);
 }
 void *lkpi_os_contig_alloc(lkpi_os_size_t size, lkpi_os_u64 max_phys)

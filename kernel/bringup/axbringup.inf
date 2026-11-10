@@ -1,21 +1,25 @@
-; axbringup.inf - hardware bring-up driver for Intel Wi-Fi 6E AX210 (32-bit XP and later)
+; axbringup.inf - hardware bring-up driver for Intel Wi-Fi cards
+; (32-bit Windows XP and later)
 ;
 ; This is NOT a network driver yet: it binds to the card, loads the
 ; firmware, boots it and logs whether it reported ALIVE. Watch the
 ; output with Sysinternals DebugView ("Capture Kernel") or WinDbg.
 ;
-; Put these files in the same folder as this INF before installing
-; (from linux-firmware, unmodified):
-;   iwlwifi-ty-a0-gf-a0-89.ucode
-;   iwlwifi-ty-a0-gf-a0.pnvm
-; They are installed to %SystemRoot%\System32\drivers\axwin\.
+; Put the firmware for your card (from linux-firmware, unmodified) in
+; the same folder as this INF before installing. It is copied to
+; %SystemRoot%\System32\drivers\axwin\.
+;
+;   AX210      iwlwifi-ty-a0-gf-a0-89.ucode + iwlwifi-ty-a0-gf-a0.pnvm
+;   AX200      iwlwifi-cc-a0-77.ucode
+;   7260       iwlwifi-7260-17.ucode
+;   6205       iwlwifi-6000g2a-6.ucode
 
 [Version]
 Signature   = "$WINDOWS NT$"
 Class       = System
 ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
 Provider    = %Provider%
-DriverVer   = 11/10/2026,0.1.0.0
+DriverVer   = 11/10/2026,0.2.0.0
 
 [SourceDisksNames]
 1 = %DiskName%
@@ -24,30 +28,69 @@ DriverVer   = 11/10/2026,0.1.0.0
 axbringup.sys                 = 1
 iwlwifi-ty-a0-gf-a0-89.ucode  = 1
 iwlwifi-ty-a0-gf-a0.pnvm      = 1
+iwlwifi-cc-a0-77.ucode        = 1
+iwlwifi-7260-17.ucode         = 1
+iwlwifi-6000g2a-6.ucode       = 1
 
 [DestinationDirs]
 Driver.Files   = 12
-Firmware.Files = 12,axwin
+Fw.AX210       = 12,axwin
+Fw.AX200       = 12,axwin
+Fw.7260        = 12,axwin
+Fw.6205        = 12,axwin
 
 [Manufacturer]
 %Mfg% = Models, NTx86
 
 [Models.NTx86]
-%AX210.Desc% = Install, PCI\VEN_8086&DEV_2725
+%AX210.Desc% = Install.AX210, PCI\VEN_8086&DEV_2725
+%AX200.Desc% = Install.AX200, PCI\VEN_8086&DEV_2723
+%7260.Desc%  = Install.7260,  PCI\VEN_8086&DEV_08B1
+%7260.Desc%  = Install.7260,  PCI\VEN_8086&DEV_08B2
+%6205.Desc%  = Install.6205,  PCI\VEN_8086&DEV_0082
+%6205.Desc%  = Install.6205,  PCI\VEN_8086&DEV_0085
 
-[Install.NT]
-CopyFiles = Driver.Files, Firmware.Files
+; ---- one install section per card, each copying only its firmware ----
+
+[Install.AX210.NT]
+CopyFiles = Driver.Files, Fw.AX210
 AddReg    = DebugFilter.AddReg
+[Install.AX210.NT.Services]
+AddService = axbringup, 0x00000002, Service.Install
 
-[Install.NT.Services]
+[Install.AX200.NT]
+CopyFiles = Driver.Files, Fw.AX200
+AddReg    = DebugFilter.AddReg
+[Install.AX200.NT.Services]
+AddService = axbringup, 0x00000002, Service.Install
+
+[Install.7260.NT]
+CopyFiles = Driver.Files, Fw.7260
+AddReg    = DebugFilter.AddReg
+[Install.7260.NT.Services]
+AddService = axbringup, 0x00000002, Service.Install
+
+[Install.6205.NT]
+CopyFiles = Driver.Files, Fw.6205
+AddReg    = DebugFilter.AddReg
+[Install.6205.NT.Services]
 AddService = axbringup, 0x00000002, Service.Install
 
 [Driver.Files]
 axbringup.sys
 
-[Firmware.Files]
+[Fw.AX210]
 iwlwifi-ty-a0-gf-a0-89.ucode
 iwlwifi-ty-a0-gf-a0.pnvm
+
+[Fw.AX200]
+iwlwifi-cc-a0-77.ucode
+
+[Fw.7260]
+iwlwifi-7260-17.ucode
+
+[Fw.6205]
+iwlwifi-6000g2a-6.ucode
 
 [Service.Install]
 DisplayName   = %Svc.Desc%
@@ -64,5 +107,8 @@ HKLM, "SYSTEM\CurrentControlSet\Control\Session Manager\Debug Print Filter", "IH
 Provider   = "axwin project"
 Mfg        = "Intel (axwin bring-up)"
 AX210.Desc = "Intel Wi-Fi 6E AX210 (axwin bring-up driver)"
-Svc.Desc   = "axwin AX210 bring-up"
+AX200.Desc = "Intel Wi-Fi 6 AX200 (axwin bring-up driver)"
+7260.Desc  = "Intel Dual Band Wireless-AC 7260 (axwin bring-up driver)"
+6205.Desc  = "Intel Centrino Advanced-N 6205 (axwin bring-up driver)"
+Svc.Desc   = "axwin Intel Wi-Fi bring-up"
 DiskName   = "axwin bring-up"

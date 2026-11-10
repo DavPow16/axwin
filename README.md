@@ -47,12 +47,17 @@ make check FW_DIR=<dir>    # + ABI check, unit tests, fake-device probe test
   scatterlists, and concurrency (mutex contention across worker threads,
   wait timeouts, ordered workqueues, completions, delayed work
   cancel/run, timers, hrtimers, tasklets, RCU callbacks).
-* **`probe`**: a fake AX210 (config space in an array, registers in memory
+* **`probe`**, run as an AX210, a 7260 and a 6205: a fake card (config space in an array, registers in memory
   plus a tiny register model). The real iwlwifi probe binds it, loads and
   parses the real firmware file, starts the alive test op mode, powers up
   the device, builds the context info and DMA images, waits for ALIVE
   (which a fake cannot send), powers down and is removed. It checks the
-  interrupt is released and that **every allocation is freed**.
+  interrupt is released and that **every allocation is freed**. On the
+  7260 and 6205 the firmware upload itself needs real DMA, so those runs
+  stop at "Failed to load firmware chunk". The 6205 run also shows 32
+  command buffers left over on unbind. That is upstream iwlwifi
+  behaviour: `iwl_trans_op_mode_leave()` clears `conf.cmd_queue` (4 on
+  DVM) before the TX queues are freed.
 
 The host model runs each thread as its own "CPU", and any sleep at
 `DISPATCH_LEVEL` aborts. That is how the test caught an atomic-section
@@ -61,10 +66,16 @@ imbalance (`local_bh_disable()` + `spin_lock()` released with
 
 ## Trying it on hardware (XP, 32-bit)
 
+The INF covers the AX210, AX200, 7260 and 6205. The 6205 is a DVM-era
+card: its device table is built, and the alive test registers as the DVM
+op mode too, but the real `dvm/` op mode is not ported.
+
 1. Build, then copy `out/bringup/axbringup.sys`,
-   `kernel/bringup/axbringup.inf`, `iwlwifi-ty-a0-gf-a0-89.ucode` and
-   `iwlwifi-ty-a0-gf-a0.pnvm` into one folder.
-2. In Device Manager, update the AX210's driver to that folder. XP warns
+   `kernel/bringup/axbringup.inf` and your card's firmware into one
+   folder. The INF header lists the file names.
+2. In Device Manager, update the card's driver. Choose "Don't search, I
+   will choose the driver to install" → *Have Disk*, so Windows doesn't
+   keep Intel's own driver. XP warns
    that the driver is unsigned. Vista/7 x86 accept it. Windows 8/10 x86
    need test signing.
 3. Run DebugView with *Capture Kernel* enabled and watch for

@@ -19,6 +19,8 @@ extern void *lkpi_test_mmio;
 extern lkpi_os_u64 lkpi_test_mmio_phys;
 extern int lkpi_test_quiet;
 extern int lkpi_test_live_allocs;
+extern int lkpi_test_track;
+extern void lkpi_test_dump_leaks(void);
 
 static unsigned char cfg[4096];
 static int irq_connected;
@@ -106,21 +108,27 @@ int main(void)
 	void *pdev;
 	int before, leaked;
 
-	/* Intel AX210 160MHz, subsystem 8086:0024 */
+	/* default: Intel AX210 160MHz, subsystem 8086:0024; override with
+	 * PROBE_DEV / PROBE_SUB / PROBE_HWREV (hex) to model other cards */
+	unsigned int dev = getenv("PROBE_DEV") ? strtoul(getenv("PROBE_DEV"), NULL, 16) : 0x2725;
+	unsigned int sub = getenv("PROBE_SUB") ? strtoul(getenv("PROBE_SUB"), NULL, 16) : 0x0024;
+	unsigned int hwrev = getenv("PROBE_HWREV") ? strtoul(getenv("PROBE_HWREV"), NULL, 16) : 0x420;
+	unsigned int rfid = getenv("PROBE_RFID") ? strtoul(getenv("PROBE_RFID"), NULL, 16) : 0x10d000;
+
 	put16(0x00, 0x8086);
-	put16(0x02, 0x2725);
+	put16(0x02, dev);
 	put16(0x06, 0x0010);			/* status: capability list */
 	put32(0x08, 0x02800000 | 0x1a);		/* class 0280 (network other), rev 1a */
 	put32(0x10, 0xfe000004);		/* BAR0: 64-bit memory */
 	put16(0x2c, 0x8086);
-	put16(0x2e, 0x0024);
+	put16(0x2e, sub);
 	cfg[0x34] = 0x40;			/* capability pointer */
 	cfg[0x40] = 0x10;			/* PCIe capability */
 	cfg[0x41] = 0x00;
 
 	regs = calloc(1, 0x4000);
-	regs[0x028 / 4] = 0x00000420;		/* CSR_HW_REV: MAC type TY */
-	regs[0x09c / 4] = 0x0010d000;		/* CSR_HW_RF_ID: RF type GF */
+	regs[0x028 / 4] = hwrev;		/* CSR_HW_REV (0x420: MAC type TY) */
+	regs[0x09c / 4] = rfid;			/* CSR_HW_RF_ID (0x10d000: RF type GF) */
 	lkpi_test_mmio = regs;
 	sim_regs = regs;
 	{
@@ -149,6 +157,7 @@ int main(void)
 	}
 	sleep(1);	/* let start-up work settle before taking the baseline */
 	before = lkpi_test_live_allocs;
+	lkpi_test_track = 1;
 	pdev = lkpi_pci_attach(&g);
 	fprintf(stderr, "probe: lkpi_pci_attach -> %s, irq %s\n",
 		pdev ? "bound" : "no driver", irq_connected ? "connected" : "not connected");
@@ -157,8 +166,12 @@ int main(void)
 		lkpi_pci_detach(pdev);
 	sleep(1);	/* deferred frees (RCU, work items) */
 	leaked = lkpi_test_live_allocs - before;
+	if (leaked)
+		lkpi_test_dump_leaks();
 	fprintf(stderr, "probe: detached, irq %s, %d allocation(s) not freed\n",
 		irq_connected ? "STILL connected" : "released", leaked);
 	fflush(stderr);
-	_exit(pdev && !irq_connected && leaked == 0 ? 0 : 1);
+	/* PROBE_MAX_LEAK: tolerate known upstream leaks (see Makefile) */
+	_exit(pdev && !irq_connected &&
+	      leaked <= (getenv("PROBE_MAX_LEAK") ? atoi(getenv("PROBE_MAX_LEAK")) : 0) ? 0 : 1);
 }

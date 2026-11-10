@@ -23,8 +23,9 @@
 #define CONFIG_MAC80211 1
 #define CONFIG_IWLWIFI 1
 #define CONFIG_IWLMVM 1
-/* not (yet) built: DVM (old 1000-6000 cards), MLD (Wi-Fi 7), CSME (MEI),
- * debugfs, tracing, LEDs, ACPI/UEFI tables, KUnit. */
+#define CONFIG_IWLDVM 1		/* device tables only; dvm/ op mode not built */
+/* not (yet) built: MLD (Wi-Fi 7), CSME (MEI), debugfs, tracing, LEDs,
+ * ACPI/UEFI tables, KUnit. */
 
 #include <linux/kconfig.h>
 
