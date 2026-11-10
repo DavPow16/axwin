@@ -152,6 +152,8 @@ int netif_rx(struct sk_buff *skb);
 int netif_receive_skb(struct sk_buff *skb);
 void netif_receive_skb_list(struct list_head *head);
 static inline int netif_rx_ni(struct sk_buff *skb) { return netif_rx(skb); }
+#define NET_XMIT_SUCCESS 0
+#define NET_XMIT_DROP 1
 #define NET_RX_SUCCESS 0
 #define NET_RX_DROP 1
 int dev_queue_xmit(struct sk_buff *skb);

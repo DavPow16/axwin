@@ -37,16 +37,22 @@ static inline void spin_lock_init(spinlock_t *l) { l->slock = 0; l->irql = 0; }
 #define raw_spin_lock_init spin_lock_init
 #define spin_lock(l)		lkpi_spin_lock(l)
 #define spin_unlock(l)		lkpi_spin_unlock(l)
-#define spin_lock_bh(l)		lkpi_spin_lock(l)
-#define spin_unlock_bh(l)	lkpi_spin_unlock(l)
-#define spin_lock_irq(l)	lkpi_spin_lock(l)
-#define spin_unlock_irq(l)	lkpi_spin_unlock(l)
-#define spin_lock_irqsave(l, f)	do { (f) = 0; lkpi_spin_lock(l); } while (0)
-#define spin_unlock_irqrestore(l, f) do { (void)(f); lkpi_spin_unlock(l); } while (0)
+/*
+ * The _bh/_irq variants are "disable + lock" exactly as in Linux, so code
+ * that mixes them (local_bh_disable(); spin_lock(); ... spin_unlock_bh();)
+ * stays balanced in the per-CPU atomic nesting count.
+ */
+#define spin_lock_bh(l)		do { lkpi_atomic_enter(); lkpi_spin_lock(l); } while (0)
+#define spin_unlock_bh(l)	do { lkpi_spin_unlock(l); lkpi_atomic_exit(); } while (0)
+#define spin_lock_irq(l)	spin_lock_bh(l)
+#define spin_unlock_irq(l)	spin_unlock_bh(l)
+#define spin_lock_irqsave(l, f)	do { (f) = 0; spin_lock_bh(l); } while (0)
+#define spin_unlock_irqrestore(l, f) do { (void)(f); spin_unlock_bh(l); } while (0)
 #define spin_lock_nested(l, s)	lkpi_spin_lock(l)
 #define spin_lock_irqsave_nested(l, f, s) spin_lock_irqsave(l, f)
 #define spin_trylock(l)		lkpi_spin_trylock(l)
-#define spin_trylock_bh(l)	lkpi_spin_trylock(l)
+#define spin_trylock_bh(l)	({ int __r; lkpi_atomic_enter(); __r = lkpi_spin_trylock(l); \
+				   if (!__r) lkpi_atomic_exit(); __r; })
 #define spin_is_locked(l)	lkpi_spin_is_locked(l)
 #define assert_spin_locked(l)	do { (void)(l); } while (0)
 #define raw_spin_lock		spin_lock
@@ -58,14 +64,14 @@ static inline void spin_lock_init(spinlock_t *l) { l->slock = 0; l->irql = 0; }
 #define read_unlock(x)		lkpi_spin_unlock(&(x)->l)
 #define write_lock(x)		lkpi_spin_lock(&(x)->l)
 #define write_unlock(x)		lkpi_spin_unlock(&(x)->l)
-#define read_lock_bh read_lock
-#define read_unlock_bh read_unlock
-#define write_lock_bh write_lock
-#define write_unlock_bh write_unlock
-#define write_lock_irqsave(x, f) do { (f) = 0; write_lock(x); } while (0)
-#define write_unlock_irqrestore(x, f) do { (void)(f); write_unlock(x); } while (0)
-#define read_lock_irqsave(x, f) do { (f) = 0; read_lock(x); } while (0)
-#define read_unlock_irqrestore(x, f) do { (void)(f); read_unlock(x); } while (0)
+#define read_lock_bh(x)		spin_lock_bh(&(x)->l)
+#define read_unlock_bh(x)	spin_unlock_bh(&(x)->l)
+#define write_lock_bh(x)	spin_lock_bh(&(x)->l)
+#define write_unlock_bh(x)	spin_unlock_bh(&(x)->l)
+#define write_lock_irqsave(x, f) spin_lock_irqsave(&(x)->l, f)
+#define write_unlock_irqrestore(x, f) spin_unlock_irqrestore(&(x)->l, f)
+#define read_lock_irqsave(x, f) spin_lock_irqsave(&(x)->l, f)
+#define read_unlock_irqrestore(x, f) spin_unlock_irqrestore(&(x)->l, f)
 
 DEFINE_LOCK_GUARD_1(spinlock, spinlock_t, spin_lock(_T->lock), spin_unlock(_T->lock))
 DEFINE_LOCK_GUARD_1(spinlock_bh, spinlock_t, spin_lock_bh(_T->lock), spin_unlock_bh(_T->lock))

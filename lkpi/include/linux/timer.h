@@ -9,11 +9,12 @@
 /* Backed by an NT KTIMER + KDPC; callbacks run at DISPATCH_LEVEL. */
 struct timer_list {
 	u64		ktimer[5];	/* KTIMER (40 bytes) */
-	u64		kdpc[4];	/* KDPC (32 bytes) */
+	u64		kdpc[5];	/* KDPC + callback (40 bytes) */
 	void		(*function)(struct timer_list *);
 	unsigned long	expires;
 	u32		flags;		/* TIMER_* | LKPI_TIMER_READY */
 	int		pending;
+	int		running;	/* callback executing (for _sync) */
 };
 #define TIMER_DEFERRABLE 0x1
 #define TIMER_IRQSAFE 0x2

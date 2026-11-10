@@ -14,7 +14,7 @@ LKPI_CFLAGS := -std=gnu11 -O2 -march=i686 -mgeneral-regs-only \
                -mno-ms-bitfields -mno-stack-arg-probe -fno-stack-protector \
                -fno-asynchronous-unwind-tables -fno-unwind-tables \
                -fno-strict-aliasing -fno-common -fno-delete-null-pointer-checks \
-               -fshort-wchar -ffreestanding \
+               -fno-strict-overflow -fshort-wchar -ffreestanding \
                -include $(TOPDIR)/lkpi/include/lkpi/config.h \
                $(LKPI_INC) \
                -Wall -Wno-unknown-pragmas -Wno-pointer-sign \

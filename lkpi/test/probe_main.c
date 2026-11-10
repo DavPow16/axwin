@@ -1,0 +1,164 @@
+/*
+ * Host "probe" test: runs the real iwlwifi PCIe probe, firmware load and
+ * the alive test op mode against a fake AX210 (config space in an array,
+ * registers in plain memory). There is no device behind it, so the
+ * firmware never answers; the point is to exercise the shim on every
+ * path up to the ALIVE wait and back out through remove, under UBSan.
+ *
+ * Usage: LKPI_FW_DIR=<dir with iwlwifi-ty-a0-gf-a0-89.ucode> probe
+ * SPDX-License-Identifier: GPL-2.0-only
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <pthread.h>
+#include "lkpi/os.h"
+
+extern void *lkpi_test_mmio;
+extern lkpi_os_u64 lkpi_test_mmio_phys;
+extern int lkpi_test_quiet;
+extern int lkpi_test_live_allocs;
+
+static unsigned char cfg[4096];
+static int irq_connected;
+
+static int cfg_read(void *ctx, unsigned int off, void *buf, unsigned int len)
+{
+	(void)ctx;
+	if (off + len > 256)
+		return 0;	/* like XP: no extended config space */
+	memcpy(buf, cfg + off, len);
+	return len;
+}
+
+static int cfg_write(void *ctx, unsigned int off, const void *buf, unsigned int len)
+{
+	(void)ctx;
+	if (off + len > 256)
+		return 0;
+	if (off >= 0x10 && off < 0x28)
+		return len;	/* BARs are read-only here */
+	memcpy(cfg + off, buf, len);
+	return len;
+}
+
+static int irq_connect(void *ctx, lkpi_os_isr_fn isr, void *isr_ctx)
+{
+	(void)ctx; (void)isr; (void)isr_ctx;
+	irq_connected = 1;
+	return 0;
+}
+
+static void irq_disconnect(void *ctx)
+{
+	(void)ctx;
+	irq_connected = 0;
+}
+
+static void irq_sync(void *ctx, lkpi_os_cb fn, void *arg)
+{
+	(void)ctx;
+	fn(arg);
+}
+
+/*
+ * Minimal register model: a thread that reacts to a few control bits
+ * the way the MAC does, so probe and power-up get past their polls.
+ * Everything else behaves as plain memory.
+ */
+static volatile unsigned int *sim_regs;
+
+static void *sim_main(void *a)
+{
+	(void)a;
+	for (;;) {
+		volatile unsigned int *r = sim_regs;
+		unsigned int gp = r[0x024 / 4], rst = r[0x020 / 4];
+
+		if (rst & 0x80) {			/* CSR_RESET SW_RESET */
+			r[0x024 / 4] = 0;
+			r[0x020 / 4] = rst & ~0x80;
+			continue;
+		}
+		if ((rst & 0x200) && !(rst & 0x100))	/* STOP_MASTER -> MASTER_DISABLED */
+			r[0x020 / 4] = rst | 0x100;
+		/* INIT_DONE or MAC_ACCESS_REQ -> MAC_CLOCK_READY */
+		if ((gp & 0xc) && !(gp & 0x1))
+			r[0x024 / 4] = gp | 0x1;
+		else if (!(gp & 0xc) && (gp & 0x1))
+			r[0x024 / 4] = gp & ~0x1;
+		gp = r[0x024 / 4];
+		if (!(gp & (1u << 27)))			/* RF kill switch: radio enabled */
+			r[0x024 / 4] = gp | (1u << 27);
+		usleep(20);
+	}
+	return NULL;
+}
+
+static void put16(int off, unsigned v) { cfg[off] = v; cfg[off + 1] = v >> 8; }
+static void put32(int off, unsigned v) { put16(off, v & 0xffff); put16(off + 2, v >> 16); }
+
+int main(void)
+{
+	struct lkpi_os_pci_glue g;
+	unsigned int *regs;
+	void *pdev;
+	int before, leaked;
+
+	/* Intel AX210 160MHz, subsystem 8086:0024 */
+	put16(0x00, 0x8086);
+	put16(0x02, 0x2725);
+	put16(0x06, 0x0010);			/* status: capability list */
+	put32(0x08, 0x02800000 | 0x1a);		/* class 0280 (network other), rev 1a */
+	put32(0x10, 0xfe000004);		/* BAR0: 64-bit memory */
+	put16(0x2c, 0x8086);
+	put16(0x2e, 0x0024);
+	cfg[0x34] = 0x40;			/* capability pointer */
+	cfg[0x40] = 0x10;			/* PCIe capability */
+	cfg[0x41] = 0x00;
+
+	regs = calloc(1, 0x4000);
+	regs[0x028 / 4] = 0x00000420;		/* CSR_HW_REV: MAC type TY */
+	regs[0x09c / 4] = 0x0010d000;		/* CSR_HW_RF_ID: RF type GF */
+	lkpi_test_mmio = regs;
+	sim_regs = regs;
+	{
+		pthread_t t;
+
+		pthread_create(&t, NULL, sim_main, NULL);
+	}
+	lkpi_test_mmio_phys = 0xfe000000;
+
+	memset(&g, 0, sizeof(g));
+	g.bus = 3;
+	g.devfn = 0;
+	g.bar[0].phys = 0xfe000000;
+	g.bar[0].len = 0x4000;
+	g.bar[0].is_mem = 1;
+	g.irq_vector = 17;
+	g.cfg_read = cfg_read;
+	g.cfg_write = cfg_write;
+	g.irq_connect = irq_connect;
+	g.irq_disconnect = irq_disconnect;
+	g.irq_sync = irq_sync;
+
+	if (lkpi_init()) {
+		fprintf(stderr, "lkpi_init failed\n");
+		return 2;
+	}
+	sleep(1);	/* let start-up work settle before taking the baseline */
+	before = lkpi_test_live_allocs;
+	pdev = lkpi_pci_attach(&g);
+	fprintf(stderr, "probe: lkpi_pci_attach -> %s, irq %s\n",
+		pdev ? "bound" : "no driver", irq_connected ? "connected" : "not connected");
+	sleep(6);	/* firmware load + alive wait (2 s) + teardown run in workers */
+	if (pdev)
+		lkpi_pci_detach(pdev);
+	sleep(1);	/* deferred frees (RCU, work items) */
+	leaked = lkpi_test_live_allocs - before;
+	fprintf(stderr, "probe: detached, irq %s, %d allocation(s) not freed\n",
+		irq_connected ? "STILL connected" : "released", leaked);
+	fflush(stderr);
+	_exit(pdev && !irq_connected && leaked == 0 ? 0 : 1);
+}

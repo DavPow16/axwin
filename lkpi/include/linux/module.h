@@ -24,18 +24,26 @@ struct module;
 #define module_name(mod) KBUILD_MODNAME
 
 /*
- * module_init/module_exit: collected into PE sections .lkpi_ini$m /
- * .lkpi_exi$m. The linker sorts grouped sections by the text after '$',
- * so lkpi/src places start/end markers in $a and $z.
+ * module_init/module_exit: pointers collected into PE sections
+ * ".rdata$lkpi_ini_m" / ".rdata$lkpi_exi_m". The linker sorts
+ * ".rdata$*" by name; lkpi/src/linux/init.c brackets them with
+ * markers in "_a" and "_z".
  */
 typedef int (*lkpi_initcall_t)(void);
 typedef void (*lkpi_exitcall_t)(void);
+#ifdef _WIN32
+#define LKPI_INIT_SECTION ".rdata$lkpi_ini_m"
+#define LKPI_EXIT_SECTION ".rdata$lkpi_exi_m"
+#else	/* ELF host builds (unit tests): __start_/__stop_ symbols */
+#define LKPI_INIT_SECTION "lkpi_ini"
+#define LKPI_EXIT_SECTION "lkpi_exi"
+#endif
 #define module_init(fn)							\
-	static lkpi_initcall_t __lkpi_initcall_##fn __used		\
-	__attribute__((section(".lkpi_ini$m"))) = fn
+	static const lkpi_initcall_t __lkpi_initcall_##fn __used	\
+	__attribute__((section(LKPI_INIT_SECTION))) = fn
 #define module_exit(fn)							\
-	static lkpi_exitcall_t __lkpi_exitcall_##fn __used		\
-	__attribute__((section(".lkpi_exi$m"))) = fn
+	static const lkpi_exitcall_t __lkpi_exitcall_##fn __used	\
+	__attribute__((section(LKPI_EXIT_SECTION))) = fn
 #define late_initcall(fn) module_init(fn)
 #define subsys_initcall(fn) module_init(fn)
 

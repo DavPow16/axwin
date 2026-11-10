@@ -1,19 +1,16 @@
 /*
  * Compile-time check that the opaque storage reserved in Linux-side
- * shim headers matches the NT objects the Windows side keeps in it.
- * Built with Windows headers (kdriver.mk), produces no code.
+ * shim headers (via lkpi/os.h sizes) fits the NT objects kept in it.
+ * Built with Windows headers (kdriver.mk); produces no code.
  * SPDX-License-Identifier: GPL-2.0-only
  */
 #include <ntddk.h>
+#include <lkpi/os.h>
 
-/* sizes reserved in lkpi/include: wait.h, timer.h, hrtimer.h, interrupt.h, spinlock.h */
-#define LKPI_KEVENT_BYTES	16
-#define LKPI_KTIMER_BYTES	40
-#define LKPI_KDPC_BYTES		32
-#define LKPI_KSPIN_LOCK_BYTES	4
+struct lkpi_os_dpc { KDPC dpc; lkpi_os_cb fn; void *ctx; };
 
-_Static_assert(sizeof(KEVENT) <= LKPI_KEVENT_BYTES, "lkpi_waiter.kevent too small");
-_Static_assert(sizeof(KTIMER) <= LKPI_KTIMER_BYTES, "timer_list.ktimer too small");
-_Static_assert(sizeof(KDPC) <= LKPI_KDPC_BYTES, "timer_list.kdpc too small");
-_Static_assert(sizeof(KSPIN_LOCK) == LKPI_KSPIN_LOCK_BYTES, "spinlock_t.slock size");
-_Static_assert(__alignof__(KTIMER) <= 8, "KTIMER alignment");
+_Static_assert(sizeof(KEVENT) <= LKPI_OS_KEVENT_SIZE, "KEVENT storage");
+_Static_assert(sizeof(KTIMER) <= LKPI_OS_KTIMER_SIZE, "KTIMER storage");
+_Static_assert(sizeof(struct lkpi_os_dpc) <= LKPI_OS_KDPC_SIZE, "KDPC storage");
+_Static_assert(__alignof__(KTIMER) <= 8 && __alignof__(KDPC) <= 8, "alignment");
+_Static_assert(sizeof(KSPIN_LOCK) == sizeof(unsigned long), "spinlock word");

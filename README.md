@@ -9,86 +9,144 @@ supports (7260 → AX211) comes along with it.
 ## Layout
 
 ```
-upstream/          Pinned Linux sources, copied verbatim (never edited)
-  iwlwifi/         drivers/net/wireless/intel/iwlwifi
-  include/         802.11 headers + pure-macro kernel headers
-  VERSION          kernel version and commit
-lkpi/include/      Linux API shim headers (take priority over upstream/include)
-lkpi/src/          Shim runtime (in progress)
-kernel/hello/      Toolchain smoke-test driver
-build/             Build rules (kdriver.mk = Windows side, lkpi.mk = Linux side)
-tools/pecheck.py   Verifies a .sys only imports what the target Windows exports
-tools/winapi/      Export lists (ReactOS .spec files, NT 5.x ABI)
+upstream/              Pinned Linux sources, copied verbatim (never edited)
+  iwlwifi/             drivers/net/wireless/intel/iwlwifi
+  include/             802.11 headers + pure-macro kernel headers
+  VERSION              kernel version and commit
+lkpi/include/linux/…   Linux API shim headers (take priority over upstream/include)
+lkpi/include/lkpi/os.h The boundary: NT primitives the Linux side may call
+lkpi/src/os/           NT implementation of os.h (ntddk.h, no Linux headers)
+lkpi/src/linux/        Shim runtime written as Linux-side C
+lkpi/test/             Host (32-bit Linux) unit tests + fake-device probe test
+kernel/hello/          Toolchain smoke-test driver
+kernel/bringup/        axbringup.sys: WDM bring-up driver + "alive" test op mode
+build/                 Build rules (kdriver.mk = Windows side, lkpi.mk = Linux side)
+tools/pecheck.py       Verifies a .sys only imports what the target Windows exports
+tools/winapi/          Export lists (ReactOS .spec files, NT 5.x ABI)
 scripts/import-upstream.sh   Refresh upstream/ from a kernel tree
 ```
 
-## Building
+## Building and testing
 
-Needs `gcc-mingw-w64-i686`, `binutils-mingw-w64-i686`, `python3` and `pefile`.
+Needs `gcc-mingw-w64-i686`, `binutils-mingw-w64-i686`, `python3` + `pefile`,
+and for the tests a 32-bit host compiler (`gcc-multilib`).
 
 ```sh
-make            # hello driver + libiwlwifi.a
-make check      # + NT object size check for the shim's opaque storage
+make                       # out/hello/axhello.sys, out/bringup/axbringup.sys
+make check FW_DIR=<dir>    # + ABI check, unit tests, fake-device probe test
 ```
+
+`FW_DIR` must contain `iwlwifi-ty-a0-gf-a0-89.ucode` from linux-firmware.
+
+### What the tests cover
+
+* **`selftest`** (168 checks, under UBSan): GNU `printf` formats and the
+  `%p` extensions, string/`kstrto*` helpers, sort/bsearch/bitmaps,
+  kmalloc/pages/per-CPU/kmem_cache, devres, sk_buff (clone + copy-on-write,
+  paged data, pull/trim/linearize), checksums, DMA pool boundaries,
+  scatterlists, and concurrency (mutex contention across worker threads,
+  wait timeouts, ordered workqueues, completions, delayed work
+  cancel/run, timers, hrtimers, tasklets, RCU callbacks).
+* **`probe`**: a fake AX210 (config space in an array, registers in memory
+  plus a tiny register model). The real iwlwifi probe binds it, loads and
+  parses the real firmware file, starts the alive test op mode, powers up
+  the device, builds the context info and DMA images, waits for ALIVE
+  (which a fake cannot send), powers down and is removed. It checks the
+  interrupt is released and that **every allocation is freed**.
+
+The host model runs each thread as its own "CPU", and any sleep at
+`DISPATCH_LEVEL` aborts. That is how the test caught an atomic-section
+imbalance (`local_bh_disable()` + `spin_lock()` released with
+`spin_unlock_bh()`) that would have hung the real driver.
+
+## Trying it on hardware (XP, 32-bit)
+
+1. Build, then copy `out/bringup/axbringup.sys`,
+   `kernel/bringup/axbringup.inf`, `iwlwifi-ty-a0-gf-a0-89.ucode` and
+   `iwlwifi-ty-a0-gf-a0.pnvm` into one folder.
+2. In Device Manager, update the AX210's driver to that folder. XP warns
+   that the driver is unsigned. Vista/7 x86 accept it. Windows 8/10 x86
+   need test signing.
+3. Run DebugView with *Capture Kernel* enabled and watch for
+   `axwin: firmware ALIVE: status 0xcafe (OK)` or the error that replaces
+   it.
+
+The bring-up driver does nothing else: there is no network interface yet.
 
 ## Design decisions
 
 * **Compiler: mingw-w64 GCC, not the WDK.** Current kernel code needs GNU C
   (`__cleanup__`, statement expressions, `typeof`, case ranges, `_Generic`,
   C99 designated initializers). WDK 7.1, the last kit that targets XP,
-  ships a C89 compiler. ReactOS builds its XP-compatible drivers the
-  same way.
-* **Two compilation worlds.** Linux-side code (`upstream/`, shim headers)
-  is built with `-mno-ms-bitfields -nostdinc` and never sees a Windows
-  header. Windows-side shim code includes `ntddk.h`/`ndis.h` and never
-  sees a Linux header. They meet through `lkpi_*` functions and opaque
-  storage whose sizes `lkpi/src/abi-check.c` verifies.
+  ships a C89 compiler. ReactOS builds its XP-compatible drivers the same
+  way.
+* **Two compilation worlds.** Linux-side code is built with
+  `-mno-ms-bitfields -nostdinc -fno-strict-overflow` and never sees a
+  Windows header. Windows-side code includes `ntddk.h` and never sees a
+  Linux header. They meet only through `lkpi/os.h` (plain C types).
+  `lkpi/src/abi-check.c` verifies the opaque storage sizes.
+* **Thin OS layer.** About 40 NT primitives (pool, contiguous memory,
+  IRQL, events, threads, DPCs, timers, files, debug output). Everything
+  Linux-shaped (workqueues, wait queues, mutexes, RCU, skbuffs, DMA
+  mapping, PCI core) is ordinary Linux-side C, which is why it can be
+  unit tested on a Linux host.
 * **Import checking.** `tools/pecheck.py` runs on every link. It rejects
   user-mode imports and any kernel export that XP lacks, and sets the PE
-  checksum. The export lists come from ReactOS (NT 5.2 ABI), so the final
-  word is still a test on real XP.
-* **Execution model.** No Linux code runs above `DISPATCH_LEVEL`.
-  * The real ISR only acknowledges and masks the interrupt.
-  * Linux "hard" IRQ handlers run in a DPC.
-  * Threaded handlers and work items run on system worker threads.
-  * Spinlocks, `preempt_disable`, `local_bh_disable` and RCU read
-    sections all raise to `DISPATCH_LEVEL`. RCU grace periods are
-    detected with a DPC on every CPU.
+  checksum. `axbringup.sys` imports 54 functions, all present on XP. The
+  export lists come from ReactOS (NT 5.2 ABI), so the final word is still
+  a test on real XP.
+* **Execution model.** No Linux code runs above `DISPATCH_LEVEL`, except
+  the Linux "hard" IRQ handler, which the ISR calls directly. For iwlwifi
+  that handler is a single MMIO write.
+  * Threaded IRQ handlers run on a dedicated PASSIVE_LEVEL thread, woken
+    by a DPC.
+  * Timers, tasklets and NAPI polling run in DPCs, like softirqs.
+  * Work items run on per-workqueue system threads.
+* **One atomic-section counter.** Spinlocks (`_bh`/`_irq` variants
+  included), `preempt_disable`, `local_bh_disable` and RCU read sections
+  all go through a per-CPU nesting count. The first entry raises to
+  `DISPATCH_LEVEL` and the last exit restores the IRQL, so unlock order
+  does not matter. RCU grace periods = a DPC has run on every CPU.
 * **Sleeping primitives** (mutex, wait queues, completions) share one
   mechanism: a waiter list plus an on-stack `KEVENT`. Static initializers
-  such as `DEFINE_MUTEX` therefore work without any constructor code.
-* **Interrupts on XP:** XP has no MSI or MSI-X, so `iwlwifi` gets a single
-  INTx vector there.
+  such as `DEFINE_MUTEX` work without constructor code. Mutexes hand off
+  in FIFO order.
+* **Initcalls.** `module_init` pointers go into `.rdata$lkpi_ini_m`, which
+  the PE linker sorts between markers in `_a` and `_z`.
 
 ## Status
 
 | Step | State |
 |---|---|
 | Toolchain, XP import checker, smoke-test `.sys` | done |
-| Shim headers; `iwlwifi` core + PCIe + MVM configs + `fw/` compile cleanly (38 files, 0 warnings) | done |
-| Shim runtime (133 symbols, listed below) | next |
-| cfg80211 / mac80211 port (station mode only) | later |
+| Shim headers; iwlwifi core + PCIe + MVM configs + `fw/` (38 files) build with 0 warnings | done |
+| Shim runtime: all 133 symbols iwlwifi needs; links with no undefined symbols | done |
+| Host unit tests + fake-device probe test (no leaks) | done |
+| `axbringup.sys` (WDM) + alive test op mode, XP import check passes | done, **untested on hardware** |
+| cfg80211 / mac80211 port (station mode only) | next |
 | `mvm/` op mode | later |
 | NDIS 5.1 layer (XP) | later |
 | NDIS 6 Native Wi-Fi layer (Vista–10) | later |
 
-### Runtime work list (undefined symbols in `libiwlwifi.a`)
+## Known limitations
 
-* **Locks / waits / atomic sections:** `lkpi_spin_*`, `mutex_*`, `lkpi_wait*`, `lkpi_atomic_enter/exit`, `complete`, `wait_for_completion`
-* **Time:** `jiffies`, `lkpi_ktime_get_ns`, `lkpi_udelay`, `msleep`, timers
-* **Memory:** `lkpi_kmalloc`, `kfree`, `krealloc`, `ksize`, `kmem_cache_*`, `alloc_pages`, per-CPU
-* **Workqueues:** `alloc_workqueue`, `queue_(delayed_)work`, `cancel_*_sync`, `system_*wq`
-* **PCI + IRQ:** config space, BAR mapping, `pcim_*`, MSI (fails on XP), `devm_request_threaded_irq`, reset/rescan
-* **DMA:** coherent allocation, single/sg mapping, `dma_pool_*`
-* **NAPI:** `netif_napi_add_weight`, schedule/complete, dummy netdev
-* **Firmware:** `request_firmware(_nowait)`, `release_firmware`, `dev_coredumpsg`
-* **Library:** `vsnprintf` family (GNU formats plus `%p` extensions), `printk`, `bsearch`, bit search, scatterlist helpers
-* **From cfg80211:** `ieee80211_hdrlen`, `ieee80211_channel_to_freq_khz`, `reg_query_regdb_wmm`
-
-## Known shortcuts to revisit
-
-* Spinlocks keep their saved IRQL inside the lock, so unlocking out of
-  LIFO order lowers IRQL too early.
+* **Shared INTx lines.** iwlwifi's hard handler claims every interrupt, so
+  on a shared line the other device's ISR never runs. This needs an "is it
+  ours" check (read `CSR_INT`) in the front end.
+* **No MSI/MSI-X.** XP has none. On Vista+ MSI could be enabled later.
+* **DMA bypasses the NT DMA adapter.** Physical addresses come from
+  `MmGetPhysicalAddress`, and buffers that are not physically contiguous
+  or are above the device mask are bounced. This is fine on x86 without
+  an IOMMU, but Driver Verifier's DMA checks would object.
+* **No extended config space on XP**, so `pci_find_ext_capability()`
+  finds nothing there.
+* `pci_reset_function()` and device removal requests are not supported.
+  Firmware-crash recovery that needs them logs a message instead.
 * `DEFINE_PER_CPU` is a plain global for now.
-* DMI, ACPI, UEFI and debugfs are stubs. Platform-specific SAR and
-  regulatory tables are therefore ignored, which may keep 6 GHz disabled.
+* DMI, ACPI, UEFI and debugfs are stubs. Platform SAR and regulatory
+  tables are ignored, which may keep 6 GHz disabled.
+* `lkpi/src/linux/cfg80211-early.c` holds three cfg80211 functions until
+  `net/wireless` is ported.
+* **Firmware version.** Linux 7.4 accepts exactly API 89 for the AX210
+  (`iwlwifi-ty-a0-gf-a0-89.ucode`). Updating `upstream/` will move this
+  requirement.

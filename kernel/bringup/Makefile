@@ -1,0 +1,34 @@
+# axbringup.sys: WDM bring-up driver = iwlwifi + lkpi + alive test op mode.
+include ../../build/kdriver.mk
+include ../../build/lkpi.mk
+
+OUT   := $(TOPDIR)/out/bringup
+LIBS  := $(TOPDIR)/out/iwlwifi/libiwlwifi.a $(TOPDIR)/out/lkpi/liblkpi.a \
+         $(TOPDIR)/out/lkpi/liblkpi_os.a
+
+all: $(OUT)/axbringup.sys
+
+$(OUT)/bringup.o: bringup.c
+	@mkdir -p $(OUT)
+	$(KCC) $(KCFLAGS) -I$(TOPDIR)/lkpi/include -MMD -MP -c -o $@ $<
+
+$(OUT)/alive.o: alive.c
+	@mkdir -p $(OUT)
+	$(KCC) $(LKPI_CFLAGS) -I$(TOPDIR)/upstream/iwlwifi -DKBUILD_MODNAME='"axalive"' -MMD -MP -c -o $@ $<
+
+libs:
+	$(MAKE) -C $(TOPDIR)/build/iwlwifi
+	$(MAKE) -C $(TOPDIR)/build/lkpi
+
+$(OUT)/axbringup.sys: $(OUT)/bringup.o $(OUT)/alive.o libs
+	$(KCC) $(KCFLAGS) $(KLDFLAGS) -o $@ $(OUT)/bringup.o $(OUT)/alive.o \
+		-Wl,--start-group $(LIBS) -Wl,--end-group \
+		-Wl,-Map,$(OUT)/axbringup.map $(KLIBS)
+	$(PECHECK) --target $(WINVER) --fix-checksum $@
+
+-include $(wildcard $(OUT)/*.d)
+
+clean:
+	rm -rf $(OUT)
+
+.PHONY: all clean libs

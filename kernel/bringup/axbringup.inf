@@ -1,0 +1,68 @@
+; axbringup.inf - hardware bring-up driver for Intel Wi-Fi 6E AX210 (32-bit XP and later)
+;
+; This is NOT a network driver yet: it binds to the card, loads the
+; firmware, boots it and logs whether it reported ALIVE. Watch the
+; output with Sysinternals DebugView ("Capture Kernel") or WinDbg.
+;
+; Put these files in the same folder as this INF before installing
+; (from linux-firmware, unmodified):
+;   iwlwifi-ty-a0-gf-a0-89.ucode
+;   iwlwifi-ty-a0-gf-a0.pnvm
+; They are installed to %SystemRoot%\System32\drivers\axwin\.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider    = %Provider%
+DriverVer   = 11/10/2026,0.1.0.0
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+axbringup.sys                 = 1
+iwlwifi-ty-a0-gf-a0-89.ucode  = 1
+iwlwifi-ty-a0-gf-a0.pnvm      = 1
+
+[DestinationDirs]
+Driver.Files   = 12
+Firmware.Files = 12,axwin
+
+[Manufacturer]
+%Mfg% = Models, NTx86
+
+[Models.NTx86]
+%AX210.Desc% = Install, PCI\VEN_8086&DEV_2725
+
+[Install.NT]
+CopyFiles = Driver.Files, Firmware.Files
+AddReg    = DebugFilter.AddReg
+
+[Install.NT.Services]
+AddService = axbringup, 0x00000002, Service.Install
+
+[Driver.Files]
+axbringup.sys
+
+[Firmware.Files]
+iwlwifi-ty-a0-gf-a0-89.ucode
+iwlwifi-ty-a0-gf-a0.pnvm
+
+[Service.Install]
+DisplayName   = %Svc.Desc%
+ServiceType   = 1               ; SERVICE_KERNEL_DRIVER
+StartType     = 3               ; SERVICE_DEMAND_START
+ErrorControl  = 1               ; SERVICE_ERROR_NORMAL
+ServiceBinary = %12%\axbringup.sys
+
+[DebugFilter.AddReg]
+; Vista and later filter kernel debug output; let ours through.
+HKLM, "SYSTEM\CurrentControlSet\Control\Session Manager\Debug Print Filter", "IHVNETWORK", 0x00010001, 0xf
+
+[Strings]
+Provider   = "axwin project"
+Mfg        = "Intel (axwin bring-up)"
+AX210.Desc = "Intel Wi-Fi 6E AX210 (axwin bring-up driver)"
+Svc.Desc   = "axwin AX210 bring-up"
+DiskName   = "axwin bring-up"

@@ -7,15 +7,8 @@ include ../lkpi.mk
 SRC := $(TOPDIR)/upstream/iwlwifi
 OUT := $(TOPDIR)/out/iwlwifi
 
-OBJS := iwl-drv.o iwl-debug.o iwl-nvm-utils.o iwl-utils.o \
-        iwl-phy-db.o iwl-nvm-parse.o iwl-dbg-tlv.o iwl-trans.o \
-        pcie/drv.o pcie/rx.o pcie/tx.o pcie/trans.o \
-        pcie/ctxt-info.o pcie/ctxt-info-v2.o pcie/trans-gen2.o \
-        pcie/tx-gen2.o pcie/utils.o \
-        cfg/7000.o cfg/8000.o cfg/9000.o cfg/22000.o cfg/ax210.o \
-        cfg/bz.o cfg/sc.o cfg/rf-jf.o cfg/rf-hr.o cfg/rf-gf.o \
-        fw/img.o fw/notif-wait.o fw/rs.o fw/dbg.o fw/dbg-old.o \
-        fw/pnvm.o fw/dump.o fw/regulatory.o fw/paging.o fw/smem.o fw/init.o
+include objs.mk
+OBJS := $(IWL_OBJS)
 
 OBJS := $(addprefix $(OUT)/,$(OBJS))
 
@@ -29,7 +22,9 @@ $(OUT)/libiwlwifi.a: $(OBJS)
 
 $(OUT)/%.o: $(SRC)/%.c
 	@mkdir -p $(dir $@)
-	$(KCC) $(CFLAGS) -c -o $@ $<
+	$(KCC) $(CFLAGS) -MMD -MP -c -o $@ $<
+
+-include $(shell find $(OUT) -name "*.d" 2>/dev/null)
 
 clean:
 	rm -rf $(OUT)

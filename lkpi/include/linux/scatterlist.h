@@ -11,6 +11,7 @@ struct scatterlist {
 	unsigned int	length;
 	dma_addr_t	dma_address;
 	unsigned int	dma_length;
+	void		*lkpi_virt;	/* set by sg_set_buf() for non-page memory */
 };
 struct sg_table { struct scatterlist *sgl; unsigned int nents; unsigned int orig_nents; };
 #define SG_CHAIN	0x01UL
@@ -25,8 +26,9 @@ static inline struct page *sg_page(struct scatterlist *sg) { return (struct page
 static inline void sg_assign_page(struct scatterlist *sg, struct page *page)
 { sg->page_link = (sg->page_link & SG_PAGE_LINK_MASK) | (unsigned long)page; }
 static inline void sg_set_page(struct scatterlist *sg, struct page *page, unsigned int len, unsigned int offset)
-{ sg_assign_page(sg, page); sg->offset = offset; sg->length = len; }
-static inline void *sg_virt(struct scatterlist *sg) { return (u8 *)page_address(sg_page(sg)) + sg->offset; }
+{ sg_assign_page(sg, page); sg->lkpi_virt = NULL; sg->offset = offset; sg->length = len; }
+static inline void *sg_virt(struct scatterlist *sg)
+{ return (u8 *)(sg->lkpi_virt ? sg->lkpi_virt : page_address(sg_page(sg))) + sg->offset; }
 void sg_set_buf(struct scatterlist *sg, const void *buf, unsigned int buflen);
 static inline void sg_mark_end(struct scatterlist *sg) { sg->page_link |= SG_END; sg->page_link &= ~SG_CHAIN; }
 static inline void sg_unmark_end(struct scatterlist *sg) { sg->page_link &= ~SG_END; }

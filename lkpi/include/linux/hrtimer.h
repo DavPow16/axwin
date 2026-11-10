@@ -20,12 +20,13 @@ typedef int clockid_t;
 #define CLOCK_BOOTTIME 7
 struct hrtimer {
 	u64		ktimer[5];
-	u64		kdpc[4];
+	u64		kdpc[5];
 	enum hrtimer_restart (*function)(struct hrtimer *);
 	ktime_t		expires;
 	int		mode;
 	int		state;
 	u32		lkpi_flags;
+	int		running;
 };
 void hrtimer_setup(struct hrtimer *timer, enum hrtimer_restart (*function)(struct hrtimer *),
 		   clockid_t clock_id, enum hrtimer_mode mode);

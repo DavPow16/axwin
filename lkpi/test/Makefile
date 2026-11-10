@@ -1,0 +1,67 @@
+# Host unit tests for the Linux-side shim runtime (32-bit Linux build).
+#   make -C lkpi/test run
+TOPDIR := $(abspath ../..)
+OUT    := $(TOPDIR)/out/test
+HCC    ?= gcc
+
+LINUX_SRCS := $(wildcard $(TOPDIR)/lkpi/src/linux/*.c)
+LINUX_OBJS := $(addprefix $(OUT)/,$(notdir $(LINUX_SRCS:.c=.o)))
+
+include $(TOPDIR)/build/iwlwifi/objs.mk
+IWL_HOST_OBJS := $(addprefix $(OUT)/iwlwifi/,$(IWL_OBJS)) $(OUT)/alive.o
+
+# same dialect and headers as the driver build, host 32-bit ABI
+LCFLAGS := -MMD -MP -m32 -std=gnu11 -O1 -g -mno-ms-bitfields -fno-strict-aliasing \
+           -fno-common -ffreestanding -fno-pie \
+           -include $(TOPDIR)/lkpi/include/lkpi/config.h -nostdinc \
+           -isystem $(shell $(HCC) -m32 -print-file-name=include) \
+           -I$(TOPDIR)/lkpi/include -I$(TOPDIR)/upstream/include \
+           -I$(TOPDIR)/upstream/include/uapi -I$(TOPDIR)/lkpi/src/linux \
+           -DKBUILD_MODNAME='"lkpitest"' -Wall -Wno-unknown-pragmas \
+           -Wno-pointer-sign -Wno-address-of-packed-member \
+           -Werror=implicit-function-declaration -fsanitize=undefined \
+           -fno-sanitize=alignment,shift -fno-strict-overflow
+
+all: $(OUT)/selftest $(OUT)/probe
+
+$(OUT)/%.o: $(TOPDIR)/lkpi/src/linux/%.c
+	@mkdir -p $(OUT)
+	$(HCC) $(LCFLAGS) $(if $(filter string.c,$(notdir $<)),-fno-builtin -fno-sanitize=undefined) -c -o $@ $<
+
+$(OUT)/selftest.o: selftest.c
+	@mkdir -p $(OUT)
+	$(HCC) $(LCFLAGS) -c -o $@ $<
+
+$(OUT)/iwlwifi/%.o: $(TOPDIR)/upstream/iwlwifi/%.c
+	@mkdir -p $(dir $@)
+	$(HCC) $(LCFLAGS) -Wno-override-init -I$(TOPDIR)/upstream/iwlwifi -c -o $@ $<
+
+$(OUT)/alive.o: $(TOPDIR)/kernel/bringup/alive.c
+	$(HCC) $(LCFLAGS) -I$(TOPDIR)/upstream/iwlwifi -c -o $@ $<
+
+$(OUT)/%_main.o: %_main.c
+	@mkdir -p $(OUT)
+	$(HCC) -m32 -O1 -g -I$(TOPDIR)/lkpi/include -Wall -c -o $@ $<
+
+$(OUT)/host_os.o: host_os.c
+	@mkdir -p $(OUT)
+	$(HCC) -m32 -O1 -g -I$(TOPDIR)/lkpi/include -Wall -c -o $@ $<
+
+$(OUT)/selftest: $(LINUX_OBJS) $(OUT)/selftest.o $(OUT)/selftest_main.o $(OUT)/host_os.o
+	$(HCC) -m32 -no-pie -fsanitize=undefined -o $@ $^ -pthread
+
+$(OUT)/probe: $(LINUX_OBJS) $(IWL_HOST_OBJS) $(OUT)/probe_main.o $(OUT)/host_os.o
+	$(HCC) -m32 -no-pie -fsanitize=undefined -o $@ $^ -pthread
+
+FW_DIR ?= $(TOPDIR)/../fw
+
+run: $(OUT)/selftest $(OUT)/probe
+	$(OUT)/selftest
+	LKPI_FW_DIR=$(FW_DIR) $(OUT)/probe
+
+-include $(shell find $(OUT) -name "*.d" 2>/dev/null)
+
+clean:
+	rm -rf $(OUT)
+
+.PHONY: all run clean
