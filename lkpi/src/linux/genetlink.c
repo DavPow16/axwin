@@ -29,8 +29,8 @@ struct lkpi_nl_endpoint {
 	u64 groups;			/* bit n: multicast group n (1..63) */
 };
 
-/* the kernel's own socket (portid 0): net->genl_sock */
-struct sock lkpi_genl_kernel_sock = { .sk_net = &init_net, .sk_protocol = 16 /* NETLINK_GENERIC */ };
+/* the kernel's own socket (portid 0): net->genl_sock (defined in net.c) */
+extern struct sock lkpi_genl_kernel_sock;
 
 static DEFINE_SPINLOCK(ep_lock);	/* endpoints list and delivery */
 static LIST_HEAD(endpoints);

@@ -19,7 +19,9 @@
 #include <lkpi/os.h>
 #include <lkpi/netdev.h>
 
-extern struct sock lkpi_genl_kernel_sock;
+#include <net/sock.h>
+/* the kernel's own netlink socket (portid 0), used by genetlink.c */
+struct sock lkpi_genl_kernel_sock = { .sk_net = &init_net, .sk_protocol = 16 /* NETLINK_GENERIC */ };
 struct net init_net = { .genl_sock = &lkpi_genl_kernel_sock };
 struct kobj_ns_type_operations { int unused; };
 const struct kobj_ns_type_operations net_ns_type_operations;
