@@ -24,28 +24,41 @@ struct module;
 #define module_name(mod) KBUILD_MODNAME
 
 /*
- * module_init/module_exit: pointers collected into PE sections
- * ".rdata$lkpi_ini_m" / ".rdata$lkpi_exi_m". The linker sorts
- * ".rdata$*" by name; lkpi/src/linux/init.c brackets them with
- * markers in "_a" and "_z".
+ * Initcalls. Linux orders module initialization by load order: iwlmvm
+ * can only load after iwlwifi, because it uses iwlwifi's symbols. Here
+ * everything is linked into one image, so the order is explicit:
+ *
+ *   module_init()          level "m": core modules (iwlwifi, lkpi users)
+ *   late_initcall()        level "n": modules that use them (op modes)
+ *
+ * Exit calls run in reverse, so lkpi_late_exitcall() (level "n") runs
+ * before module_exit() (level "m").
+ *
+ * On PE the pointers go into ".rdata$lkpi_ini_<level>"; the linker sorts
+ * ".rdata$*" by name and lkpi/src/linux/init.c brackets the range with
+ * markers in "_a" and "_z". ELF host builds (unit tests) use one
+ * section per level with __start_/__stop_ symbols.
  */
 typedef int (*lkpi_initcall_t)(void);
 typedef void (*lkpi_exitcall_t)(void);
 #ifdef _WIN32
-#define LKPI_INIT_SECTION ".rdata$lkpi_ini_m"
-#define LKPI_EXIT_SECTION ".rdata$lkpi_exi_m"
-#else	/* ELF host builds (unit tests): __start_/__stop_ symbols */
-#define LKPI_INIT_SECTION "lkpi_ini"
-#define LKPI_EXIT_SECTION "lkpi_exi"
+#define LKPI_INIT_SECTION(lvl) ".rdata$lkpi_ini_" #lvl
+#define LKPI_EXIT_SECTION(lvl) ".rdata$lkpi_exi_" #lvl
+#else
+#define LKPI_INIT_SECTION(lvl) "lkpi_ini_" #lvl
+#define LKPI_EXIT_SECTION(lvl) "lkpi_exi_" #lvl
 #endif
-#define module_init(fn)							\
+#define __lkpi_initcall(fn, lvl)					\
 	static const lkpi_initcall_t __lkpi_initcall_##fn __used	\
-	__attribute__((section(LKPI_INIT_SECTION))) = fn
-#define module_exit(fn)							\
+	__attribute__((section(LKPI_INIT_SECTION(lvl)))) = fn
+#define __lkpi_exitcall(fn, lvl)					\
 	static const lkpi_exitcall_t __lkpi_exitcall_##fn __used	\
-	__attribute__((section(LKPI_EXIT_SECTION))) = fn
-#define late_initcall(fn) module_init(fn)
-#define subsys_initcall(fn) module_init(fn)
+	__attribute__((section(LKPI_EXIT_SECTION(lvl)))) = fn
+#define module_init(fn)		__lkpi_initcall(fn, m)
+#define module_exit(fn)		__lkpi_exitcall(fn, m)
+#define late_initcall(fn)	__lkpi_initcall(fn, n)
+#define lkpi_late_exitcall(fn)	__lkpi_exitcall(fn, n)
+#define subsys_initcall(fn)	module_init(fn)
 
 static inline bool try_module_get(struct module *m) { (void)m; return true; }
 static inline void module_put(struct module *m) { (void)m; }

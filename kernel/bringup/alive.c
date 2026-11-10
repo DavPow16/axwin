@@ -317,11 +317,11 @@ static int __init axw_alive_init(void)
 		ret = iwl_opmode_register("iwldvm", &axw_dvm_ops);
 	return ret;
 }
-module_init(axw_alive_init);
+late_initcall(axw_alive_init);	/* after iwlwifi's own init */
 
 static void __exit axw_alive_exit(void)
 {
 	iwl_opmode_deregister("iwldvm");
 	iwl_opmode_deregister("iwlmvm");
 }
-module_exit(axw_alive_exit);
+lkpi_late_exitcall(axw_alive_exit);

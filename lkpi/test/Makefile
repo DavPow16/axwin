@@ -8,7 +8,8 @@ LINUX_SRCS := $(wildcard $(TOPDIR)/lkpi/src/linux/*.c)
 LINUX_OBJS := $(addprefix $(OUT)/,$(notdir $(LINUX_SRCS:.c=.o)))
 
 include $(TOPDIR)/build/iwlwifi/objs.mk
-IWL_HOST_OBJS := $(addprefix $(OUT)/iwlwifi/,$(IWL_OBJS)) $(OUT)/alive.o
+# alive.o first, as in the driver link: initcall order must not depend on it
+IWL_HOST_OBJS := $(OUT)/alive.o $(addprefix $(OUT)/iwlwifi/,$(IWL_OBJS))
 
 # same dialect and headers as the driver build, host 32-bit ABI
 LCFLAGS := -MMD -MP -m32 -std=gnu11 -O1 -g -fno-omit-frame-pointer -mno-ms-bitfields -fno-strict-aliasing \
@@ -20,7 +21,7 @@ LCFLAGS := -MMD -MP -m32 -std=gnu11 -O1 -g -fno-omit-frame-pointer -mno-ms-bitfi
            -DKBUILD_MODNAME='"lkpitest"' -Wall -Wno-unknown-pragmas \
            -Wno-pointer-sign -Wno-address-of-packed-member \
            -Werror=implicit-function-declaration -fsanitize=undefined \
-           -fno-sanitize=alignment,shift -fno-strict-overflow
+           -fno-sanitize=alignment,shift -fno-sanitize-recover=all -fno-strict-overflow
 
 all: $(OUT)/selftest $(OUT)/probe
 
@@ -48,10 +49,10 @@ $(OUT)/host_os.o: host_os.c
 	$(HCC) -m32 -O1 -g -I$(TOPDIR)/lkpi/include -Wall -c -o $@ $<
 
 $(OUT)/selftest: $(LINUX_OBJS) $(OUT)/selftest.o $(OUT)/selftest_main.o $(OUT)/host_os.o
-	$(HCC) -m32 -no-pie -fsanitize=undefined -o $@ $^ -pthread
+	$(HCC) -m32 -no-pie -fsanitize=undefined -fno-sanitize-recover=all -o $@ $^ -pthread
 
 $(OUT)/probe: $(LINUX_OBJS) $(IWL_HOST_OBJS) $(OUT)/probe_main.o $(OUT)/host_os.o
-	$(HCC) -m32 -no-pie -fsanitize=undefined -o $@ $^ -pthread
+	$(HCC) -m32 -no-pie -fsanitize=undefined -fno-sanitize-recover=all -o $@ $^ -pthread
 
 FW_DIR ?= $(TOPDIR)/../fw
 
