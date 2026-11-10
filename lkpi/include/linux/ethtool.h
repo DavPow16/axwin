@@ -14,4 +14,21 @@ struct rtnl_link_stats64 { u64 rx_packets, tx_packets, rx_bytes, tx_bytes, rx_er
 #define ETHTOOL_BUSINFO_LEN 32
 #define ETH_SS_STATS 1
 
+struct net_device;
+struct netlink_ext_ack;
+struct ethtool_regs { u32 cmd; u32 version; u32 len; u8 data[]; };
+struct ethtool_ops {
+	void (*get_drvinfo)(struct net_device *dev, struct ethtool_drvinfo *info);
+	int (*get_regs_len)(struct net_device *dev);
+	void (*get_regs)(struct net_device *dev, struct ethtool_regs *regs, void *p);
+	u32 (*get_link)(struct net_device *dev);
+	void (*get_ringparam)(struct net_device *dev, struct ethtool_ringparam *rp,
+			      struct kernel_ethtool_ringparam *krp, struct netlink_ext_ack *extack);
+	int (*set_ringparam)(struct net_device *dev, struct ethtool_ringparam *rp,
+			     struct kernel_ethtool_ringparam *krp, struct netlink_ext_ack *extack);
+	void (*get_strings)(struct net_device *dev, u32 stringset, u8 *data);
+	void (*get_ethtool_stats)(struct net_device *dev, struct ethtool_stats *stats, u64 *data);
+	int (*get_sset_count)(struct net_device *dev, int sset);
+};
+u32 ethtool_op_get_link(struct net_device *dev);
 #endif

@@ -40,4 +40,7 @@ u64 hrtimer_forward_now(struct hrtimer *timer, ktime_t interval);
 ktime_t hrtimer_get_remaining(const struct hrtimer *timer);
 static inline ktime_t hrtimer_expires_remaining(const struct hrtimer *timer) { return hrtimer_get_remaining(timer); }
 
+static inline void hrtimer_start_range_ns(struct hrtimer *timer, ktime_t tim, u64 delta_ns,
+					  const enum hrtimer_mode mode)
+{ (void)delta_ns; hrtimer_start(timer, tim, mode); }
 #endif

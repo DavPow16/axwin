@@ -12,6 +12,9 @@
 #include <linux/limits.h>
 #include <linux/const.h>
 #include <linux/align.h>
+#include <linux/cache.h>
+#include <linux/instruction_pointer.h>
+#include <linux/jump_label.h>
 #include <linux/array_size.h>
 #include <linux/minmax.h>
 #include <linux/math.h>
@@ -59,4 +62,9 @@ void lkpi_panic(const char *fmt, ...) __printf(1, 2) __noreturn;
 static inline int num_possible_cpus(void) { extern int lkpi_num_cpus; return lkpi_num_cpus; }
 #define num_online_cpus() num_possible_cpus()
 
+/* upstream iwlmvm scan.c uses TRUE (reaching it through x86 uapi headers) */
+#ifndef TRUE
+#define TRUE 1
+#define FALSE 0
+#endif
 #endif

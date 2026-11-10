@@ -8,7 +8,7 @@ SRC=${1:?usage: $0 /path/to/linux-tree}
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 DST=$TOP/upstream
 
-rm -rf "$DST/iwlwifi" "$DST/include"
+rm -rf "$DST/iwlwifi" "$DST/include" "$DST/net" "$DST/lib"
 rm -rf "$DST/include"
 mkdir -p "$DST/include/linux" "$DST/include/net" "$DST/include/uapi/linux" \
          "$DST/include/vdso"
@@ -18,13 +18,33 @@ cp -r "$SRC/drivers/net/wireless/intel/iwlwifi" "$DST/iwlwifi"
 # no-op stubs when CONFIG_IWLMEI is off.
 find "$DST/iwlwifi/mei" -type f ! -name iwl-mei.h -delete
 
+# The 802.11 stack: cfg80211 and mac80211 (tests and certs left out).
+mkdir -p "$DST/net"
+cp -r "$SRC/net/wireless" "$SRC/net/mac80211" "$DST/net/"
+rm -rf "$DST/net/wireless/tests" "$DST/net/wireless/certs" "$DST/net/mac80211/tests"
+
+# Library code the stack needs, compiled as-is.
+mkdir -p "$DST/lib"
+for f in nlattr rhashtable rbtree; do
+	cp "$SRC/lib/$f.c" "$DST/lib/"
+done
+# Crypto library (generic C paths only; no *_ARCH config is set).
+mkdir -p "$DST/lib/crypto" "$DST/include/crypto"
+for f in aes.c fips-aes.h gf128hash.c arc4.c utils.c memneq.c; do
+	cp "$SRC/lib/crypto/$f" "$DST/lib/crypto/"
+done
+for h in aes aes-cbc-macs aes-cbc aes-ccm aes-ctr aes-ecb aes-gcm aes-xts \
+         gf128hash gf128mul b128ops ghash gcm utils arc4; do
+	cp "$SRC/include/crypto/$h.h" "$DST/include/crypto/"
+done
+
 # Pure 802.11 definitions, used as-is.
 cp "$SRC"/include/linux/ieee80211*.h            "$DST/include/linux/"
 cp "$SRC/include/net/cfg80211.h"                "$DST/include/net/"
 cp "$SRC/include/net/mac80211.h"                "$DST/include/net/"
 cp "$SRC/include/net/regulatory.h"              "$DST/include/net/"
 cp "$SRC/include/net/ieee80211_radiotap.h"      "$DST/include/net/"
-for h in codel codel_impl fq fq_impl; do              # mac80211 queueing
+for h in codel codel_impl fq fq_impl genetlink netlink; do   # queueing, netlink
 	cp "$SRC/include/net/$h.h" "$DST/include/net/"
 done
 cp "$SRC/include/uapi/linux/nl80211.h"          "$DST/include/uapi/linux/"
@@ -39,10 +59,12 @@ for h in align args array_size average bitfield bitfield-fix-width bitmap \
          hex if_ether kstrtox limits list log2 math minmax overflow poison \
          sizes sort sprintf stdarg stringify typecheck units util_macros \
          uuid wordpart errno pci_ids string_choices nospec ctype llist \
-         list_nulls jhash kref; do
+         list_nulls jhash kref rhashtable rhashtable-types rbtree \
+         rbtree_types rbtree_augmented netlink; do
 	cp "$SRC/include/linux/$h.h" "$DST/include/linux/"
 done
-for h in const bits limits if_ether kernel sysinfo pci_regs rfkill; do
+for h in const bits limits if_ether kernel sysinfo pci_regs rfkill \
+         netlink genetlink if_arp socket; do
 	cp "$SRC/include/uapi/linux/$h.h" "$DST/include/uapi/linux/"
 done
 for h in align bits const limits unaligned; do

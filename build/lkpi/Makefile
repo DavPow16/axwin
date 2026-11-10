@@ -6,9 +6,8 @@ OUT := $(TOPDIR)/out/lkpi
 LSRC := $(TOPDIR)/lkpi/src/linux
 OSRC := $(TOPDIR)/lkpi/src/os
 
-LOBJS := $(addprefix $(OUT)/linux/,string.o vsprintf.o mem.o sync.o time.o \
-         workqueue.o irq.o net.o rcu.o dma.o pci.o firmware.o skbuff.o \
-         scatterlist.o init.o cfg80211-early.o)
+LOBJS := $(patsubst $(TOPDIR)/lkpi/src/linux/%.c,$(OUT)/linux/%.o,\
+           $(wildcard $(TOPDIR)/lkpi/src/linux/*.c))
 OOBJS := $(OUT)/os/os.o
 
 all: $(OUT)/liblkpi.a $(OUT)/liblkpi_os.a

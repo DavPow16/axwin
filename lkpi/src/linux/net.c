@@ -13,10 +13,15 @@
 #include <linux/slab.h>
 #include <linux/mutex.h>
 #include <linux/errno.h>
+#include <linux/notifier.h>
+#include <linux/random.h>
+#include <linux/rcupdate.h>
 #include <lkpi/os.h>
 #include <lkpi/netdev.h>
 
 struct net init_net;
+struct kobj_ns_type_operations { int unused; };
+const struct kobj_ns_type_operations net_ns_type_operations;
 
 /* ---- rtnl ---- */
 
@@ -60,8 +65,9 @@ struct net_device *alloc_netdev_mqs(int sizeof_priv, const char *name, unsigned 
 	dev->dev_addr = dev->lkpi_dev_addr;
 	dev->mtu = 1500;
 	INIT_LIST_HEAD(&dev->napi_list);
-	INIT_LIST_HEAD(&dev->dev_addrs.list);
-	INIT_LIST_HEAD(&dev->mc.list);
+	__hw_addr_init(&dev->dev_addrs);
+	__hw_addr_init(&dev->mc);
+	spin_lock_init(&dev->lkpi_addr_lock);
 	if (setup)
 		setup(dev);
 	return dev;
@@ -80,6 +86,8 @@ void free_netdev(struct net_device *dev)
 		return;
 	list_for_each_entry_safe(n, tmp, &dev->napi_list, dev_list)
 		netif_napi_del(n);
+	__hw_addr_flush(&dev->mc);
+	__hw_addr_flush(&dev->dev_addrs);
 	kfree(dev);
 }
 
@@ -98,22 +106,104 @@ void ether_setup(struct net_device *dev)
 int dev_alloc_name(struct net_device *dev, const char *name)
 {
 	char buf[IFNAMSIZ];
+	int i;
 
-	snprintf(buf, sizeof(buf), name, atomic_read(&lkpi_ifindex));
-	strscpy(dev->name, buf, sizeof(dev->name));
+	/* lowest free number, like the kernel (wlan0, wlan1, ...) */
+	for (i = 0; i < 1000; i++) {
+		snprintf(buf, sizeof(buf), name, i);
+		if (!__dev_get_by_name(&init_net, buf)) {
+			strscpy(dev->name, buf, sizeof(dev->name));
+			return i;
+		}
+	}
+	return -ENFILE;
+}
+
+/* ---- registration, notifiers, open/close (after net/core/dev.c) ---- */
+
+LIST_HEAD(lkpi_netdev_list);
+static struct notifier_block *lkpi_netdev_chain;	/* rtnl */
+
+int call_netdevice_notifiers(unsigned long val, struct net_device *dev)
+{
+	struct netdev_notifier_info info = { .dev = dev };
+	struct notifier_block *nb;
+	int ret = NOTIFY_DONE;
+
+	for (nb = lkpi_netdev_chain; nb; nb = nb->next) {
+		ret = nb->notifier_call(nb, val, &info);
+		if (ret & NOTIFY_STOP_MASK)
+			break;
+	}
+	return ret;
+}
+
+int register_netdevice_notifier(struct notifier_block *nb)
+{
+	struct notifier_block **p;
+	struct net_device *dev;
+
+	rtnl_lock();
+	for (p = &lkpi_netdev_chain; *p && (*p)->priority >= nb->priority; p = &(*p)->next)
+		;
+	nb->next = *p;
+	*p = nb;
+	/* replay, as the kernel does, for devices that already exist */
+	list_for_each_entry(dev, &lkpi_netdev_list, dev_list) {
+		nb->notifier_call(nb, NETDEV_REGISTER, &(struct netdev_notifier_info){ .dev = dev });
+		if (dev->flags & IFF_UP)
+			nb->notifier_call(nb, NETDEV_UP, &(struct netdev_notifier_info){ .dev = dev });
+	}
+	rtnl_unlock();
+	return 0;
+}
+
+int unregister_netdevice_notifier(struct notifier_block *nb)
+{
+	struct notifier_block **p;
+
+	rtnl_lock();
+	for (p = &lkpi_netdev_chain; *p; p = &(*p)->next) {
+		if (*p == nb) {
+			*p = nb->next;
+			break;
+		}
+	}
+	rtnl_unlock();
 	return 0;
 }
 
 int register_netdevice(struct net_device *dev)
 {
+	int ret;
+
+	ASSERT_RTNL();
 	if (strchr(dev->name, '%'))
 		dev_alloc_name(dev, dev->name);
+	if (dev->netdev_ops && dev->netdev_ops->ndo_init) {
+		ret = dev->netdev_ops->ndo_init(dev);
+		if (ret)
+			return ret > 0 ? -EIO : ret;
+	}
+	ret = notifier_to_errno(call_netdevice_notifiers(NETDEV_POST_INIT, dev));
+	if (ret)
+		goto uninit;
 	dev->ifindex = atomic_inc_return(&lkpi_ifindex);
+	set_bit(__LINK_STATE_PRESENT, &dev->state);
 	dev->reg_state = NETREG_REGISTERED;
-	if (dev->netdev_ops && dev->netdev_ops->ndo_init)
-		return dev->netdev_ops->ndo_init(dev);
+	list_add_tail_rcu(&dev->dev_list, &lkpi_netdev_list);
+	dev->lkpi_listed = true;
+	ret = notifier_to_errno(call_netdevice_notifiers(NETDEV_REGISTER, dev));
+	if (ret) {
+		unregister_netdevice(dev);
+		return ret;
+	}
 	lkpi_netdev_notify(dev, LKPI_NETDEV_REGISTER);
 	return 0;
+uninit:
+	if (dev->netdev_ops && dev->netdev_ops->ndo_uninit)
+		dev->netdev_ops->ndo_uninit(dev);
+	return ret;
 }
 
 int register_netdev(struct net_device *dev)
@@ -129,10 +219,20 @@ int register_netdev(struct net_device *dev)
 void unregister_netdevice_queue(struct net_device *dev, struct list_head *head)
 {
 	(void)head;
-	lkpi_netdev_notify(dev, LKPI_NETDEV_UNREGISTER);
+	ASSERT_RTNL();
+	if (dev->flags & IFF_UP)
+		dev_close(dev);
+	if (dev->lkpi_listed) {
+		list_del_rcu(&dev->dev_list);
+		dev->lkpi_listed = false;
+		lkpi_netdev_notify(dev, LKPI_NETDEV_UNREGISTER);
+		call_netdevice_notifiers(NETDEV_UNREGISTER, dev);
+	}
 	if (dev->netdev_ops && dev->netdev_ops->ndo_uninit)
 		dev->netdev_ops->ndo_uninit(dev);
 	dev->reg_state = 0;
+	/* readers found the device under RCU; let them finish */
+	synchronize_rcu();
 	if (dev->priv_destructor)
 		dev->priv_destructor(dev);
 	if (dev->needs_free_netdev)
@@ -149,6 +249,109 @@ void unregister_netdev(struct net_device *dev)
 	rtnl_lock();
 	unregister_netdevice(dev);
 	rtnl_unlock();
+}
+
+int dev_open(struct net_device *dev, struct netlink_ext_ack *extack)
+{
+	int ret;
+
+	(void)extack;
+	ASSERT_RTNL();
+	if (dev->flags & IFF_UP)
+		return 0;
+	ret = notifier_to_errno(call_netdevice_notifiers(NETDEV_PRE_UP, dev));
+	if (ret)
+		return ret;
+	set_bit(__LINK_STATE_START, &dev->state);
+	if (dev->netdev_ops && dev->netdev_ops->ndo_open) {
+		ret = dev->netdev_ops->ndo_open(dev);
+		if (ret) {
+			clear_bit(__LINK_STATE_START, &dev->state);
+			return ret;
+		}
+	}
+	dev->flags |= IFF_UP;
+	call_netdevice_notifiers(NETDEV_UP, dev);
+	return 0;
+}
+
+void dev_close(struct net_device *dev)
+{
+	ASSERT_RTNL();
+	if (!(dev->flags & IFF_UP))
+		return;
+	call_netdevice_notifiers(NETDEV_GOING_DOWN, dev);
+	clear_bit(__LINK_STATE_START, &dev->state);
+	synchronize_rcu();	/* in-flight transmits see !netif_running */
+	if (dev->netdev_ops && dev->netdev_ops->ndo_stop)
+		dev->netdev_ops->ndo_stop(dev);
+	dev->flags &= ~IFF_UP;
+	call_netdevice_notifiers(NETDEV_DOWN, dev);
+}
+
+struct net_device *dev_get_by_index_rcu(struct net *net, int ifindex)
+{
+	struct net_device *dev;
+
+	(void)net;
+	list_for_each_entry_rcu(dev, &lkpi_netdev_list, dev_list)
+		if (dev->ifindex == ifindex)
+			return dev;
+	return NULL;
+}
+
+struct net_device *__dev_get_by_index(struct net *net, int ifindex)
+{
+	return dev_get_by_index_rcu(net, ifindex);
+}
+
+struct net_device *dev_get_by_index(struct net *net, int ifindex)
+{
+	struct net_device *dev;
+
+	rcu_read_lock();
+	dev = dev_get_by_index_rcu(net, ifindex);
+	if (dev)
+		dev_hold(dev);
+	rcu_read_unlock();
+	return dev;
+}
+
+struct net_device *__dev_get_by_name(struct net *net, const char *name)
+{
+	struct net_device *dev;
+
+	(void)net;
+	list_for_each_entry_rcu(dev, &lkpi_netdev_list, dev_list)
+		if (!strcmp(dev->name, name))
+			return dev;
+	return NULL;
+}
+
+struct net_device *dev_get_by_name(struct net *net, const char *name)
+{
+	struct net_device *dev;
+
+	rcu_read_lock();
+	dev = __dev_get_by_name(net, name);
+	if (dev)
+		dev_hold(dev);
+	rcu_read_unlock();
+	return dev;
+}
+
+void netdev_rss_key_fill(void *buffer, size_t len)
+{
+	static u8 key[52];
+	static bool init;
+
+	if (!init) {
+		get_random_bytes(key, sizeof(key));
+		init = true;
+	}
+	memcpy(buffer, key, min(len, sizeof(key)));
+	if (len > sizeof(key))
+		memset((u8 *)buffer + sizeof(key), 0, len - sizeof(key));
 }
 
 void netif_tx_start_queue_idx(struct net_device *dev, unsigned int q)
@@ -330,4 +533,146 @@ void napi_synchronize(const struct napi_struct *n)
 {
 	while (test_bit(NAPI_STATE_SCHED, &n->state) && !test_bit(NAPI_STATE_DISABLE, &n->state))
 		msleep(1);
+}
+
+u32 ethtool_op_get_link(struct net_device *dev)
+{
+	return netif_carrier_ok(dev);
+}
+
+/* ---- hardware address lists (after net/core/dev_addr_lists.c) ---- */
+
+void __hw_addr_init(struct netdev_hw_addr_list *list)
+{
+	INIT_LIST_HEAD(&list->list);
+	list->count = 0;
+}
+
+static struct netdev_hw_addr *hw_addr_find(struct netdev_hw_addr_list *list,
+					   const unsigned char *addr, int addr_len)
+{
+	struct netdev_hw_addr *ha;
+
+	list_for_each_entry(ha, &list->list, list)
+		if (!memcmp(ha->addr, addr, addr_len))
+			return ha;
+	return NULL;
+}
+
+static int hw_addr_add(struct netdev_hw_addr_list *list, const unsigned char *addr,
+		       int addr_len, bool sync, int sync_count)
+{
+	struct netdev_hw_addr *ha = hw_addr_find(list, addr, addr_len);
+
+	if (ha) {
+		if (sync) {
+			if (ha->synced && sync_count)
+				return -EEXIST;
+			ha->synced++;
+		}
+		ha->refcount++;
+		return 0;
+	}
+	ha = kzalloc(sizeof(*ha), GFP_ATOMIC);
+	if (!ha)
+		return -ENOMEM;
+	memcpy(ha->addr, addr, addr_len);
+	ha->refcount = 1;
+	ha->synced = sync ? 1 : 0;
+	list_add_tail_rcu(&ha->list, &list->list);
+	list->count++;
+	return 0;
+}
+
+static void hw_addr_del_entry(struct netdev_hw_addr_list *list, struct netdev_hw_addr *ha, bool sync)
+{
+	if (sync && ha->synced)
+		ha->synced--;
+	if (--ha->refcount)
+		return;
+	list_del_rcu(&ha->list);
+	kfree_rcu(ha, rcu_head);
+	list->count--;
+}
+
+static int hw_addr_del(struct netdev_hw_addr_list *list, const unsigned char *addr,
+		       int addr_len, bool sync)
+{
+	struct netdev_hw_addr *ha = hw_addr_find(list, addr, addr_len);
+
+	if (!ha)
+		return -ENOENT;
+	hw_addr_del_entry(list, ha, sync);
+	return 0;
+}
+
+int __hw_addr_sync(struct netdev_hw_addr_list *to, struct netdev_hw_addr_list *from, int addr_len)
+{
+	struct netdev_hw_addr *ha, *tmp;
+	int err = 0;
+
+	list_for_each_entry_safe(ha, tmp, &from->list, list) {
+		if (!ha->sync_cnt) {
+			err = hw_addr_add(to, ha->addr, addr_len, true, ha->sync_cnt);
+			if (err)
+				break;
+			ha->sync_cnt++;
+			ha->refcount++;
+		} else if (ha->refcount == 1) {
+			/* removed from 'from' since the last sync */
+			hw_addr_del(to, ha->addr, addr_len, true);
+			ha->sync_cnt--;
+			hw_addr_del_entry(from, ha, false);
+		}
+	}
+	return err;
+}
+
+void __hw_addr_unsync(struct netdev_hw_addr_list *to, struct netdev_hw_addr_list *from, int addr_len)
+{
+	struct netdev_hw_addr *ha, *tmp;
+
+	list_for_each_entry_safe(ha, tmp, &from->list, list) {
+		if (ha->sync_cnt) {
+			hw_addr_del(to, ha->addr, addr_len, true);
+			ha->sync_cnt--;
+			hw_addr_del_entry(from, ha, false);
+		}
+	}
+}
+
+void __hw_addr_flush(struct netdev_hw_addr_list *list)
+{
+	struct netdev_hw_addr *ha, *tmp;
+
+	list_for_each_entry_safe(ha, tmp, &list->list, list) {
+		list_del_rcu(&ha->list);
+		kfree_rcu(ha, rcu_head);
+	}
+	list->count = 0;
+}
+
+/* multicast list changes from the front end, then ndo_set_rx_mode */
+int dev_mc_add(struct net_device *dev, const unsigned char *addr)
+{
+	int err;
+
+	netif_addr_lock_bh(dev);
+	err = hw_addr_add(&dev->mc, addr, dev->addr_len, false, 0);
+	netif_addr_unlock_bh(dev);
+	if (!err && dev->netdev_ops && dev->netdev_ops->ndo_set_rx_mode)
+		dev->netdev_ops->ndo_set_rx_mode(dev);
+	return err;
+}
+
+int dev_mc_del(struct net_device *dev, const unsigned char *addr)
+{
+	int err;
+
+	netif_addr_lock_bh(dev);
+	err = hw_addr_del(&dev->mc, addr, dev->addr_len, false);
+	netif_addr_unlock_bh(dev);
+	if (!err && dev->netdev_ops && dev->netdev_ops->ndo_set_rx_mode)
+		dev->netdev_ops->ndo_set_rx_mode(dev);
+	return err;
 }

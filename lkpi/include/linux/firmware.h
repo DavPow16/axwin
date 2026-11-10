@@ -3,6 +3,7 @@
 #define LKPI_LINUX_FIRMWARE_H
 
 #include <linux/types.h>
+#include <linux/module.h>
 #include <linux/gfp_types.h>
 struct device;
 struct module;

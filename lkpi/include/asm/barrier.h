@@ -13,6 +13,7 @@
 #define __smp_mb()	mb()
 #define smp_mb__before_atomic()	barrier()
 #define smp_mb__after_atomic()	barrier()
+#define cpu_relax()		__asm__ __volatile__("pause" ::: "memory")
 #define smp_store_mb(var, value) do { WRITE_ONCE(var, value); mb(); } while (0)
 #define smp_store_release(p, v)	do { barrier(); WRITE_ONCE(*(p), v); } while (0)
 #define smp_load_acquire(p)	({ typeof(*(p)) ___p1 = READ_ONCE(*(p)); barrier(); ___p1; })

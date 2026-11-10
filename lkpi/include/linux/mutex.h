@@ -29,4 +29,5 @@ bool mutex_is_locked(struct mutex *m);
 DEFINE_GUARD(mutex, struct mutex *, mutex_lock(_T), mutex_unlock(_T))
 DEFINE_GUARD_COND(mutex, _try, mutex_trylock(_T))
 
+#define mutex_init_with_key(m, key) do { (void)(key); mutex_init(m); } while (0)
 #endif

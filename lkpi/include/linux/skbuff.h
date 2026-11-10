@@ -424,4 +424,52 @@ static inline struct sk_buff *skb_gso_segment(struct sk_buff *skb, netdev_featur
 
 
 
+#include <net/checksum.h>
+#define SKB_WITH_OVERHEAD(X) ((X) - SKB_DATA_ALIGN(sizeof(struct skb_shared_info)))
+static inline void skb_postpull_rcsum(struct sk_buff *skb, const void *start, unsigned int len)
+{
+	if (skb->ip_summed == CHECKSUM_COMPLETE)
+		skb->csum = csum_sub(skb->csum, csum_partial(start, len, 0));
+}
+static inline void skb_postpush_rcsum(struct sk_buff *skb, const void *start, unsigned int len)
+{
+	if (skb->ip_summed == CHECKSUM_COMPLETE)
+		skb->csum = csum_add(skb->csum, csum_partial(start, len, 0));
+}
+static inline int __pskb_trim(struct sk_buff *skb, unsigned int len)
+{ if (!skb->data_len) { __skb_trim(skb, len); return 0; } return ___pskb_trim(skb, len); }
+static inline struct sk_buff *__skb_peek(const struct sk_buff_head *list) { return list->next; }
+static inline struct sk_buff *skb_queue_next(const struct sk_buff_head *list, const struct sk_buff *skb)
+{ (void)list; return skb->next; }
+static inline void skb_copy_queue_mapping(struct sk_buff *to, const struct sk_buff *from)
+{ to->queue_mapping = from->queue_mapping; }
+/* conservative: a cloned header is never treated as writable */
+static inline int skb_clone_writable(const struct sk_buff *skb, unsigned int len)
+{ (void)skb; (void)len; return 0; }
+/* no sockets, so nothing to clone for */
+static inline struct sk_buff *skb_clone_sk(struct sk_buff *skb) { (void)skb; return NULL; }
+static inline bool skb_needs_linearize(struct sk_buff *skb, netdev_features_t features)
+{
+	return skb_is_nonlinear(skb) &&
+	       ((skb_has_frag_list(skb) && !(features & NETIF_F_FRAGLIST)) ||
+		(skb_shinfo(skb)->nr_frags && !(features & NETIF_F_SG)));
+}
+static inline void skb_set_inner_transport_header(struct sk_buff *skb, int offset)
+{ skb->inner_transport_header = skb->data - skb->head + offset; }
+static inline int skb_csum_hwoffload_help(struct sk_buff *skb, netdev_features_t features)
+{
+	if (skb->ip_summed == CHECKSUM_PARTIAL && !(features & NETIF_F_CSUM_MASK))
+		return skb_checksum_help(skb);
+	return 0;
+}
+static inline struct sk_buff *skb_share_check(struct sk_buff *skb, gfp_t pri)
+{
+	if (skb_shared(skb)) {
+		struct sk_buff *nskb = skb_clone(skb, pri);
+
+		consume_skb(skb);
+		skb = nskb;
+	}
+	return skb;
+}
 #endif

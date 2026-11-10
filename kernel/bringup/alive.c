@@ -146,10 +146,15 @@ static int axw_run_alive_test(struct axw_alive *a)
 				iwl_trans_read_umac_prph(trans, UMAG_SB_CPU_1_STATUS),
 				iwl_trans_read_umac_prph(trans, UMAG_SB_CPU_2_STATUS));
 	} else {
+		char ver[24];
+
+		/* newer firmware carries a git hash as the minor number */
+		snprintf(ver, sizeof(ver), r.lmac_major >= 35 ? "%u.%08x" : "%u.%u",
+			 r.lmac_major, r.lmac_minor);
 		IWL_INFO(trans,
-			 "axwin: firmware ALIVE: status 0x%04x (%s) flags 0x%04x, LMAC %u.%u, %u bytes\n",
+			 "axwin: firmware ALIVE: status 0x%04x (%s) flags 0x%04x, LMAC %s, %u bytes\n",
 			 r.status, r.status == IWL_ALIVE_STATUS_OK ? "OK" : "ERROR",
-			 r.flags, r.lmac_major, r.lmac_minor, r.len);
+			 r.flags, ver, r.len);
 		if (r.status != IWL_ALIVE_STATUS_OK)
 			ret = -EIO;
 	}

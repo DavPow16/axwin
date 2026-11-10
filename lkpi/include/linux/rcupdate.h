@@ -38,6 +38,8 @@ void lkpi_kfree_rcu_mightsleep(void *ptr);
 #define rcu_dereference_bh(p)		READ_ONCE(p)
 #define rcu_dereference_sched(p)	READ_ONCE(p)
 #define rcu_dereference_raw(p)		READ_ONCE(p)
+#define rcu_dereference_all(p)		READ_ONCE(p)
+#define rcu_dereference_all_check(p, c)	READ_ONCE(p)
 #define rcu_dereference_check(p, c)	READ_ONCE(p)
 #define rcu_dereference_bh_check(p, c)	READ_ONCE(p)
 #define rcu_dereference_protected(p, c)	(p)
@@ -51,4 +53,8 @@ void lkpi_kfree_rcu_mightsleep(void *ptr);
 #define destroy_rcu_head(h) do { } while (0)
 DEFINE_LOCK_GUARD_0(rcu, rcu_read_lock(), rcu_read_unlock())
 
+/* callback_head states used by rhashtable (as in the kernel) */
+static inline void rcu_head_init(struct rcu_head *rhp) { rhp->func = (rcu_callback_t)~0L; }
+static inline bool rcu_head_after_call_rcu(struct rcu_head *rhp, rcu_callback_t f)
+{ rcu_callback_t func = READ_ONCE(rhp->func); return func == f; }
 #endif

@@ -19,6 +19,9 @@ struct lockdep_map { int dummy; };
 #define lockdep_set_subclass(l, s)	do { } while (0)
 #define lockdep_init_map(m, n, k, s)	do { } while (0)
 #define lock_map_acquire(m)		do { } while (0)
+#define lock_acquire_exclusive(l, s, t, n, i)	do { } while (0)
+#define lock_acquire_shared(l, s, t, n, i)	do { } while (0)
+#define lock_release(l, i)		do { } while (0)
 #define lock_map_release(m)		do { } while (0)
 #define lock_map_acquire_read(m)	do { } while (0)
 #define lock_map_acquire_try(m)		do { } while (0)
@@ -27,4 +30,5 @@ struct lockdep_map { int dummy; };
 #define STATIC_LOCKDEP_MAP_INIT(n, k)	{ 0 }
 #define debug_locks 0
 
+#define SINGLE_DEPTH_NESTING 1
 #endif

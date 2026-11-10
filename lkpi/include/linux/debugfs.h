@@ -30,4 +30,5 @@ static inline struct dentry *debugfs_lookup(const char *n, struct dentry *p) { (
 static inline void debugfs_lookup_and_remove(const char *n, struct dentry *p) { (void)n; (void)p; }
 static inline struct dentry *debugfs_rename(struct dentry *a, struct dentry *b, struct dentry *c, const char *d) { (void)a; (void)b; (void)c; (void)d; return DEBUGFS_ERR; }
 
+static inline int debugfs_change_name(struct dentry *d, const char *fmt, ...) { (void)d; (void)fmt; return 0; }
 #endif

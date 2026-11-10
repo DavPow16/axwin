@@ -3,6 +3,10 @@
 #define LKPI_LINUX_NETDEVICE_H
 
 #include <linux/kernel.h>
+#include <linux/init.h>
+#include <linux/socket.h>
+#include <linux/notifier.h>
+#include <linux/in6.h>
 #include <linux/types.h>
 #include <linux/list.h>
 #include <linux/skbuff.h>
@@ -30,6 +34,24 @@ struct header_ops;
 struct net_device_path;
 struct net_device_path_ctx;
 enum tc_setup_type { TC_QUERY_CAPS, TC_SETUP_QDISC_MQPRIO };
+enum net_device_path_type { DEV_PATH_ETHERNET = 0, DEV_PATH_VLAN, DEV_PATH_BRIDGE, DEV_PATH_PPPOE,
+	DEV_PATH_DSA, DEV_PATH_MTK_WDMA, DEV_PATH_IEEE80211 };
+struct net_device_path {
+	enum net_device_path_type type;
+	const struct net_device *dev;
+	union {
+		struct { u16 id; __be16 proto; u8 h_dest[6]; } encap;
+		struct { u32 wdma_idx; u8 queue; u16 wcid; u8 bss; u8 amsdu; } mtk_wdma;
+	};
+};
+struct net_device_path_ctx {
+	const struct net_device *dev;
+	u8 daddr[6];
+	int num_vlans;
+	struct { u16 id; __be16 proto; } vlan[2];
+	bool ieee80211;
+};
+enum netdev_stat_type { NETDEV_PCPU_STAT_NONE, NETDEV_PCPU_STAT_LSTATS, NETDEV_PCPU_STAT_TSTATS, NETDEV_PCPU_STAT_DSTATS };
 struct napi_struct {
 	struct list_head	poll_list;
 	unsigned long		state;
@@ -57,8 +79,19 @@ struct net_device_ops {
 	int		(*ndo_change_mtu)(struct net_device *dev, int new_mtu);
 	void		(*ndo_get_stats64)(struct net_device *dev, struct rtnl_link_stats64 *storage);
 	netdev_features_t (*ndo_features_check)(struct sk_buff *skb, struct net_device *dev, netdev_features_t features);
+	int		(*ndo_setup_tc)(struct net_device *dev, enum tc_setup_type type, void *type_data);
+	int		(*ndo_fill_forward_path)(struct net_device_path_ctx *ctx, struct net_device_path *path);
 };
-struct netdev_hw_addr { struct list_head list; unsigned char addr[MAX_ADDR_LEN]; };
+struct netdev_hw_addr {
+	struct list_head list;
+	unsigned char addr[MAX_ADDR_LEN];
+	unsigned char type;
+	bool global_use;
+	int sync_cnt;
+	int refcount;
+	int synced;
+	struct rcu_head rcu_head;
+};
 struct netdev_hw_addr_list { struct list_head list; int count; };
 struct wireless_dev;
 struct net_device {
@@ -91,6 +124,10 @@ struct net_device {
 	unsigned int		watchdog_timeo;
 	struct device		dev;
 	bool			needs_free_netdev;
+	bool			netns_immutable;
+	enum netdev_stat_type	pcpu_stat_type;
+	spinlock_t		lkpi_addr_lock;
+	bool			lkpi_listed;
 	void			(*priv_destructor)(struct net_device *dev);
 	u8			reg_state;
 	struct list_head	napi_list;
@@ -143,7 +180,8 @@ static inline bool netif_queue_stopped(const struct net_device *dev) { return de
 void netif_carrier_on(struct net_device *dev);
 void netif_carrier_off(struct net_device *dev);
 bool netif_carrier_ok(const struct net_device *dev);
-static inline bool netif_running(const struct net_device *dev) { return dev->flags & IFF_UP; }
+enum { __LINK_STATE_START, __LINK_STATE_PRESENT, __LINK_STATE_NOCARRIER };
+static inline bool netif_running(const struct net_device *dev) { return test_bit(__LINK_STATE_START, &dev->state); }
 static inline bool netif_device_present(const struct net_device *dev) { (void)dev; return true; }
 static inline void netif_device_attach(struct net_device *dev) { (void)dev; }
 static inline void netif_device_detach(struct net_device *dev) { (void)dev; }
@@ -200,6 +238,69 @@ static inline void dev_put(struct net_device *dev) { (void)dev; }
 #define netdev_hold(dev, tracker, gfp) dev_hold(dev)
 #define netdev_put(dev, tracker) dev_put(dev)
 typedef struct {} netdevice_tracker;
-#define for_each_netdev(net, d) for ((d) = NULL; (d); )
+/* all registered net_devices (one namespace); protected by rtnl / RCU */
+extern struct list_head lkpi_netdev_list;
+#define for_each_netdev(net, d) list_for_each_entry(d, &lkpi_netdev_list, dev_list)
+#define for_each_netdev_rcu(net, d) list_for_each_entry_rcu(d, &lkpi_netdev_list, dev_list)
+struct net_device *dev_get_by_index(struct net *net, int ifindex);
+struct net_device *dev_get_by_index_rcu(struct net *net, int ifindex);
+struct net_device *__dev_get_by_index(struct net *net, int ifindex);
+struct net_device *dev_get_by_name(struct net *net, const char *name);
+struct net_device *__dev_get_by_name(struct net *net, const char *name);
+
+/* notifier chain, as in net/core/dev.c */
+enum netdev_cmd {
+	NETDEV_UP = 1, NETDEV_DOWN, NETDEV_REBOOT, NETDEV_CHANGE, NETDEV_REGISTER,
+	NETDEV_UNREGISTER, NETDEV_CHANGEMTU, NETDEV_CHANGEADDR, NETDEV_PRE_CHANGEADDR,
+	NETDEV_GOING_DOWN, NETDEV_CHANGENAME, NETDEV_FEAT_CHANGE, NETDEV_BONDING_FAILOVER,
+	NETDEV_PRE_UP, NETDEV_PRE_TYPE_CHANGE, NETDEV_POST_TYPE_CHANGE, NETDEV_POST_INIT,
+	NETDEV_PRE_UNINIT, NETDEV_RELEASE, NETDEV_NOTIFY_PEERS, NETDEV_JOIN,
+	NETDEV_CHANGEUPPER, NETDEV_RESEND_IGMP, NETDEV_PRECHANGEMTU, NETDEV_CHANGEINFODATA,
+	NETDEV_BONDING_INFO, NETDEV_PRECHANGEUPPER, NETDEV_CHANGELOWERSTATE,
+	NETDEV_UDP_TUNNEL_PUSH_INFO, NETDEV_UDP_TUNNEL_DROP_INFO, NETDEV_CHANGE_TX_QUEUE_LEN,
+};
+struct netlink_ext_ack;
+struct netdev_notifier_info { struct net_device *dev; struct netlink_ext_ack *extack; };
+static inline struct net_device *netdev_notifier_info_to_dev(const void *info)
+{ return ((const struct netdev_notifier_info *)info)->dev; }
+struct notifier_block;
+int register_netdevice_notifier(struct notifier_block *nb);
+int unregister_netdevice_notifier(struct notifier_block *nb);
+int call_netdevice_notifiers(unsigned long val, struct net_device *dev);
+int dev_open(struct net_device *dev, struct netlink_ext_ack *extack);
+void dev_close(struct net_device *dev);
+static inline int dev_change_net_namespace(struct net_device *dev, struct net *net, const char *pat)
+{ (void)dev; (void)net; (void)pat; return -EOPNOTSUPP; }
+static inline bool netif_is_bridge_port(const struct net_device *dev) { (void)dev; return false; }
+void netdev_rss_key_fill(void *buffer, size_t len);
+static inline void dev_set_uevent_suppress(struct device *dev, int val) { (void)dev; (void)val; }
+
+/* address lists (after net/core/dev_addr_lists.c) */
+void __hw_addr_init(struct netdev_hw_addr_list *list);
+int __hw_addr_sync(struct netdev_hw_addr_list *to, struct netdev_hw_addr_list *from, int addr_len);
+void __hw_addr_unsync(struct netdev_hw_addr_list *to, struct netdev_hw_addr_list *from, int addr_len);
+void __hw_addr_flush(struct netdev_hw_addr_list *list);
+int dev_mc_add(struct net_device *dev, const unsigned char *addr);
+int dev_mc_del(struct net_device *dev, const unsigned char *addr);
+static inline void netif_addr_lock_bh(struct net_device *dev) { spin_lock_bh(&dev->lkpi_addr_lock); }
+static inline void netif_addr_unlock_bh(struct net_device *dev) { spin_unlock_bh(&dev->lkpi_addr_lock); }
+static inline void netif_addr_lock(struct net_device *dev) { spin_lock(&dev->lkpi_addr_lock); }
+static inline void netif_addr_unlock(struct net_device *dev) { spin_unlock(&dev->lkpi_addr_lock); }
+
+/* software stats: one set per device, updated under the caller's context */
+static inline void dev_sw_netstats_rx_add(struct net_device *dev, unsigned int len)
+{ dev->stats.rx_packets++; dev->stats.rx_bytes += len; }
+static inline void dev_sw_netstats_tx_add(struct net_device *dev, unsigned int packets, unsigned int len)
+{ dev->stats.tx_packets += packets; dev->stats.tx_bytes += len; }
+static inline void netdev_set_default_ethtool_ops(struct net_device *dev, const struct ethtool_ops *ops)
+{ if (!dev->ethtool_ops) dev->ethtool_ops = ops; }
+/* no qdiscs: frames go straight to the driver */
+static inline bool qdisc_all_tx_empty(const struct net_device *dev) { (void)dev; return true; }
+#define netdev_hw_addr_list_count(l) ((l)->count)
+#define netdev_hw_addr_list_empty(l) ((l)->count == 0)
+#define netdev_hw_addr_list_for_each(ha, l) list_for_each_entry(ha, &(l)->list, list)
+#define netdev_mc_count(dev) netdev_hw_addr_list_count(&(dev)->mc)
+#define netdev_mc_empty(dev) netdev_hw_addr_list_empty(&(dev)->mc)
+#define netdev_for_each_mc_addr(ha, dev) netdev_hw_addr_list_for_each(ha, &(dev)->mc)
 
 #endif

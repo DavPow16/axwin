@@ -936,3 +936,36 @@ void __bitmap_xor(unsigned long *dst, const unsigned long *b1, const unsigned lo
 	for (k = 0; k < nr; k++)
 		dst[k] = b1[k] ^ b2[k];
 }
+
+/* a * b / c without 128-bit types: 64x64 multiply into hi:lo, then
+ * restoring division of the 128-bit value by c (as lib/math/div64.c). */
+u64 mul_u64_u64_div_u64(u64 a, u64 b, u64 c)
+{
+	u64 a_lo = (u32)a, a_hi = a >> 32, b_lo = (u32)b, b_hi = b >> 32;
+	u64 p0 = a_lo * b_lo, p1 = a_lo * b_hi, p2 = a_hi * b_lo, p3 = a_hi * b_hi;
+	u64 mid = (p0 >> 32) + (u32)p1 + (u32)p2;
+	u64 lo = (mid << 32) | (u32)p0;
+	u64 hi = p3 + (p1 >> 32) + (p2 >> 32) + (mid >> 32);
+	u64 q = 0, r = 0;
+	int i;
+
+	if (WARN_ON_ONCE(!c))
+		return ~0ULL;
+	if (!hi)
+		return lo / c;
+	for (i = 127; i >= 0; i--) {
+		u64 bit = i >= 64 ? (hi >> (i - 64)) & 1 : (lo >> i) & 1;
+		bool carry = r >> 63;
+
+		r = (r << 1) | bit;
+		if (carry || r >= c) {
+			r -= c;
+			if (i < 64)
+				q |= 1ULL << i;
+			/* quotient bits above 63 mean overflow: saturate */
+			else
+				return ~0ULL;
+		}
+	}
+	return q;
+}

@@ -10,7 +10,7 @@ LKPI_INC := -nostdinc -isystem $(shell $(KCC) -print-file-name=include) \
             -I$(TOPDIR)/upstream/include \
             -I$(TOPDIR)/upstream/include/uapi
 
-LKPI_CFLAGS := -std=gnu11 -O2 -march=i686 -mgeneral-regs-only \
+LKPI_CFLAGS := -std=gnu11 -fms-extensions -O2 -march=i686 -mgeneral-regs-only \
                -mno-ms-bitfields -mno-stack-arg-probe -fno-stack-protector \
                -fno-asynchronous-unwind-tables -fno-unwind-tables \
                -fno-strict-aliasing -fno-common -fno-delete-null-pointer-checks \

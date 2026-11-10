@@ -35,4 +35,6 @@ static inline u64 mul_u64_u32_shr(u64 a, u32 mul, unsigned int shift)
 	s64 __x = (dividend); s32 __d = (divisor); \
 	((__x > 0) == (__d > 0)) ? div_s64((__x + (__d / 2)), __d) : div_s64((__x - (__d / 2)), __d); })
 
+/* a * b / c with a 128-bit intermediate (lkpi/src/linux/string.c) */
+u64 mul_u64_u64_div_u64(u64 a, u64 b, u64 c);
 #endif

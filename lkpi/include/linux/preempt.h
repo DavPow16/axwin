@@ -13,6 +13,8 @@ void lkpi_atomic_enter(void);
 void lkpi_atomic_exit(void);
 #define in_interrupt()		lkpi_in_atomic()
 #define in_softirq()		lkpi_in_atomic()
+#define SOFTIRQ_OFFSET		0x100
+#define softirq_count()		(lkpi_in_atomic() ? SOFTIRQ_OFFSET : 0)
 #define in_serving_softirq()	lkpi_in_atomic()
 #define in_irq()		0
 #define in_hardirq()		0

@@ -21,4 +21,6 @@ struct kernel_param_ops {
 	void (*free)(void *arg);
 };
 
+static inline void kernel_param_lock(struct module *mod) { (void)mod; }
+static inline void kernel_param_unlock(struct module *mod) { (void)mod; }
 #endif

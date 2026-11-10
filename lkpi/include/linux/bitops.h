@@ -61,6 +61,8 @@ static inline unsigned int __arch_hweight8(unsigned int w) { return __builtin_po
 #define hweight8(w)  __builtin_popcount((u8)(w))
 #define hweight16(w) __builtin_popcount((u16)(w))
 #define hweight32(w) __builtin_popcount((u32)(w))
+#define HWEIGHT32(w) __builtin_popcount((u32)(w))
+#define HWEIGHT8(w) __builtin_popcount((u8)(w))
 #define hweight64(w) __builtin_popcountll((u64)(w))
 #define hweight_long(w) __builtin_popcountl((unsigned long)(w))
 static inline int get_count_order(unsigned int count) { if (count == 0) return -1; return fls(--count); }

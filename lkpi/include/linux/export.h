@@ -10,6 +10,7 @@
 #define EXPORT_SYMBOL_IF_KUNIT(sym)
 #define EXPORT_SYMBOL_FOR_MODULES(sym, mods)
 #define VISIBLE_IF_KUNIT static
+struct module;
 #define THIS_MODULE ((struct module *)0)
 
 #endif

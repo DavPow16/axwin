@@ -24,7 +24,12 @@ $(OUT)/iwlwifi-intx.o: $(TOPDIR)/lkpi/glue/iwlwifi-intx.c
 	@mkdir -p $(OUT)
 	$(KCC) $(LKPI_CFLAGS) -I$(TOPDIR)/upstream/iwlwifi -DKBUILD_MODNAME='"iwlwifi"' -MMD -MP -c -o $@ $<
 
-GLUE := $(OUT)/iwlwifi-intx.o
+# the two cfg80211 helpers iwlwifi calls, for a build without cfg80211
+$(OUT)/cfg80211-early.o: cfg80211-early.c
+	@mkdir -p $(OUT)
+	$(KCC) $(LKPI_CFLAGS) -DKBUILD_MODNAME='"cfg80211"' -MMD -MP -c -o $@ $<
+
+GLUE := $(OUT)/iwlwifi-intx.o $(OUT)/cfg80211-early.o
 
 $(OUT)/axbringup.sys: $(OUT)/bringup.o $(OUT)/alive.o $(GLUE) libs
 	$(KCC) $(KCFLAGS) $(KLDFLAGS) -o $@ $(OUT)/bringup.o $(OUT)/alive.o $(GLUE) \

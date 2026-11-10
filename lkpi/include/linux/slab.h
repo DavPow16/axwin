@@ -6,9 +6,14 @@
 #include <linux/stddef.h>
 #include <linux/string.h>
 #include <linux/gfp_types.h>
+#include <linux/gfp.h>
 #include <linux/overflow.h>
 #include <linux/cleanup.h>
 #include <linux/err.h>
+#include <linux/alloc_tag.h>
+#ifndef NUMA_NO_NODE
+#define NUMA_NO_NODE (-1)
+#endif
 /* Non-paged pool allocator (lkpi/src/mem.c). */
 void *lkpi_kmalloc(size_t size, gfp_t flags) __malloc __alloc_size(1);
 void kfree(const void *objp);
@@ -27,11 +32,13 @@ static inline void *kcalloc(size_t n, size_t size, gfp_t flags) { return kmalloc
 static inline void *krealloc_array(void *p, size_t new_n, size_t new_size, gfp_t flags)
 { size_t bytes; if (unlikely(check_mul_overflow(new_n, new_size, &bytes))) return NULL; return krealloc(p, bytes, flags); }
 #define kvmalloc kmalloc
+#define kvmalloc_node_align_noprof(size, align, gfp, node) kmalloc(size, gfp)
 #define kvzalloc kzalloc
 #define kvcalloc kcalloc
 #define kvmalloc_array kmalloc_array
 #define kvrealloc krealloc
 #define kvfree kfree
+#define kvfree_atomic kfree	/* ExFreePool is fine at DISPATCH_LEVEL */
 #define kvmemdup kmemdup
 static inline void kfree_sensitive(const void *p) { if (p) { memzero_explicit((void *)p, ksize(p)); kfree(p); } }
 #define kvfree_sensitive(p, len) kfree_sensitive(p)

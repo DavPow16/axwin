@@ -23,10 +23,24 @@
 #define CONFIG_MAC80211 1
 #define CONFIG_IWLWIFI 1
 #define CONFIG_IWLMVM 1
-#define CONFIG_IWLDVM 1
-#define CONFIG_IWLWIFI_DEBUG 1	/* IWL_DEBUG_*; enabled per category via debug_level */		/* device tables only; dvm/ op mode not built */
+#define CONFIG_IWLDVM 1		/* device tables only; dvm/ op mode not built */
+#define CONFIG_IWLWIFI_DEBUG 1	/* IWL_DEBUG_*; enabled per category via debug_level */
+#define CONFIG_MAC80211_RC_DEFAULT ""	/* iwlwifi brings its own rate control */
+#define CONFIG_MAC80211_STA_HASH_MAX_SIZE 0
+
+/* crypto library (generic C only) used by mac80211's software paths */
+#define CONFIG_CRYPTO_LIB_AES 1
+#define CONFIG_CRYPTO_LIB_AES_CBC_MACS 1
+#define CONFIG_CRYPTO_LIB_AES_CTR 1
+#define CONFIG_CRYPTO_LIB_AES_CCM 1
+#define CONFIG_CRYPTO_LIB_AES_GCM 1
+#define CONFIG_CRYPTO_LIB_GF128HASH 1
+#define CONFIG_CRYPTO_LIB_ARC4 1
+#define CONFIG_CRYPTO_LIB_UTILS 1
+
 /* not (yet) built: MLD (Wi-Fi 7), CSME (MEI), debugfs, tracing, LEDs,
- * ACPI/UEFI tables, KUnit. */
+ * ACPI/UEFI tables, KUnit, wireless extensions, mesh, PM/WoWLAN,
+ * IPv4/IPv6 address offload, thermal zones. */
 
 #include <linux/kconfig.h>
 

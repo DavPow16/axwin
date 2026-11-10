@@ -3,6 +3,7 @@
 #define LKPI_LINUX_IP_H
 
 #include <linux/skbuff.h>
+#include <linux/in.h>
 struct iphdr {
 	__u8	ihl:4, version:4;
 	__u8	tos;
