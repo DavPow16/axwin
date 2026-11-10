@@ -9,7 +9,7 @@ LINUX_OBJS := $(addprefix $(OUT)/,$(notdir $(LINUX_SRCS:.c=.o)))
 
 include $(TOPDIR)/build/iwlwifi/objs.mk
 # alive.o first, as in the driver link: initcall order must not depend on it
-IWL_HOST_OBJS := $(OUT)/alive.o $(addprefix $(OUT)/iwlwifi/,$(IWL_OBJS))
+IWL_HOST_OBJS := $(OUT)/alive.o $(OUT)/iwlwifi-intx.o $(addprefix $(OUT)/iwlwifi/,$(IWL_OBJS))
 
 # same dialect and headers as the driver build, host 32-bit ABI
 LCFLAGS := -MMD -MP -m32 -std=gnu11 -O1 -g -fno-omit-frame-pointer -mno-ms-bitfields -fno-strict-aliasing \
@@ -36,6 +36,9 @@ $(OUT)/selftest.o: selftest.c
 $(OUT)/iwlwifi/%.o: $(TOPDIR)/upstream/iwlwifi/%.c
 	@mkdir -p $(dir $@)
 	$(HCC) $(LCFLAGS) -Wno-override-init -I$(TOPDIR)/upstream/iwlwifi -c -o $@ $<
+
+$(OUT)/iwlwifi-intx.o: $(TOPDIR)/lkpi/glue/iwlwifi-intx.c
+	$(HCC) $(LCFLAGS) -I$(TOPDIR)/upstream/iwlwifi -c -o $@ $<
 
 $(OUT)/alive.o: $(TOPDIR)/kernel/bringup/alive.c
 	$(HCC) $(LCFLAGS) -I$(TOPDIR)/upstream/iwlwifi -c -o $@ $<

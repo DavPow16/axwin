@@ -26,6 +26,7 @@ struct lkpi_irq {
 	struct list_head	list;
 	unsigned int		irq;
 	irq_handler_t		handler, thread_fn;
+	bool			(*is_ours)(void *dev_id);
 	void			*dev_id;
 	struct lkpi_pci_dev	*lp;
 	u64			kdpc[LKPI_OS_KDPC_SIZE / 8];
@@ -36,10 +37,32 @@ struct lkpi_irq {
 	int			stop;
 	atomic_t		disabled;
 	wait_queue_head_t	idle;
+	/* statistics for bring-up debugging */
+	atomic_t		n_isr, n_foreign, n_claimed, n_wake, n_dpc, n_thread;
+	int			last_hard_ret;
 };
 
 static DEFINE_SPINLOCK(lkpi_irq_lock);
 static LIST_HEAD(lkpi_irqs);
+
+#define LKPI_MAX_OWN_CHECKS 4
+static struct {
+	irq_handler_t handler;
+	bool (*is_ours)(void *dev_id);
+} lkpi_own_checks[LKPI_MAX_OWN_CHECKS];
+
+void lkpi_irq_register_ownership_check(irq_handler_t hard_handler, bool (*is_ours)(void *dev_id))
+{
+	int i;
+
+	for (i = 0; i < LKPI_MAX_OWN_CHECKS; i++)
+		if (!lkpi_own_checks[i].handler) {
+			lkpi_own_checks[i].handler = hard_handler;
+			lkpi_own_checks[i].is_ours = is_ours;
+			return;
+		}
+	WARN_ON(1);
+}
 
 static struct lkpi_irq *lkpi_irq_find(unsigned int irq, void *dev_id)
 {
@@ -61,13 +84,22 @@ static int lkpi_isr(void *ctx)
 	struct lkpi_irq *d = ctx;
 	irqreturn_t r;
 
+	atomic_inc(&d->n_isr);
 	if (atomic_read(&d->disabled))
 		return 0;
+	if (d->is_ours && !d->is_ours(d->dev_id)) {
+		atomic_inc(&d->n_foreign);	/* another device on a shared line */
+		return 0;
+	}
 	r = d->handler(d->irq, d->dev_id);
+	d->last_hard_ret = r;
 	if (r == IRQ_NONE)
 		return 0;
-	if ((r & IRQ_WAKE_THREAD) && d->thread_fn)
+	atomic_inc(&d->n_claimed);
+	if ((r & IRQ_WAKE_THREAD) && d->thread_fn) {
+		atomic_inc(&d->n_wake);
 		lkpi_os_dpc_queue(d->kdpc);
+	}
 	return 1;
 }
 
@@ -76,6 +108,7 @@ static void lkpi_irq_dpc(void *ctx)
 {
 	struct lkpi_irq *d = ctx;
 
+	atomic_inc(&d->n_dpc);
 	atomic_set(&d->thread_pending, 1);
 	lkpi_os_event_set(d->kevent);
 }
@@ -96,6 +129,7 @@ static void lkpi_irq_thread(void *ctx)
 			break;
 		while (atomic_xchg(&d->thread_pending, 0)) {
 			WRITE_ONCE(d->thread_busy, 1);
+			atomic_inc(&d->n_thread);
 			d->thread_fn(d->irq, d->dev_id);
 			WRITE_ONCE(d->thread_busy, 0);
 		}
@@ -127,6 +161,13 @@ int request_threaded_irq(unsigned int irq, irq_handler_t handler, irq_handler_t 
 	d->thread_fn = thread_fn;
 	d->dev_id = dev_id;
 	d->lp = lp;
+	{
+		int i;
+
+		for (i = 0; i < LKPI_MAX_OWN_CHECKS; i++)
+			if (lkpi_own_checks[i].handler == handler)
+				d->is_ours = lkpi_own_checks[i].is_ours;
+	}
 	init_waitqueue_head(&d->idle);
 	lkpi_os_dpc_init(d->kdpc, lkpi_irq_dpc, d);
 	lkpi_os_event_init(d->kevent, 0);
@@ -207,6 +248,21 @@ void devm_free_irq(struct device *dev, unsigned int irq, void *dev_id)
 {
 	(void)dev;
 	free_irq(irq, dev_id);	/* devres entry later finds nothing to free */
+}
+
+void lkpi_irq_debug_dump(unsigned int irq)
+{
+	struct lkpi_irq *d = lkpi_irq_find(irq, NULL);
+
+	if (!d) {
+		pr_info("irq %u: not requested\n", irq);
+		return;
+	}
+	pr_info("irq %u: isr %d, foreign %d, claimed %d, wake %d, dpc %d, thread %d, last hard ret %d, disabled %d, pending %d, busy %d\n",
+		irq, atomic_read(&d->n_isr), atomic_read(&d->n_foreign),
+		atomic_read(&d->n_claimed), atomic_read(&d->n_wake),
+		atomic_read(&d->n_dpc), atomic_read(&d->n_thread), d->last_hard_ret,
+		atomic_read(&d->disabled), atomic_read(&d->thread_pending), READ_ONCE(d->thread_busy));
 }
 
 static void lkpi_noop(void *arg)

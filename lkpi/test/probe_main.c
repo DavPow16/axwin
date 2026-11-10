@@ -24,6 +24,8 @@ extern void lkpi_test_dump_leaks(void);
 
 static unsigned char cfg[4096];
 static int irq_connected;
+static lkpi_os_isr_fn test_isr;
+static void *test_isr_ctx;
 
 static int cfg_read(void *ctx, unsigned int off, void *buf, unsigned int len)
 {
@@ -47,7 +49,9 @@ static int cfg_write(void *ctx, unsigned int off, const void *buf, unsigned int 
 
 static int irq_connect(void *ctx, lkpi_os_isr_fn isr, void *isr_ctx)
 {
-	(void)ctx; (void)isr; (void)isr_ctx;
+	(void)ctx;
+	test_isr = isr;
+	test_isr_ctx = isr_ctx;
 	irq_connected = 1;
 	return 0;
 }
@@ -106,7 +110,7 @@ int main(void)
 	struct lkpi_os_pci_glue g;
 	unsigned int *regs;
 	void *pdev;
-	int before, leaked;
+	int before, leaked, foreign_bad = 0;
 
 	/* default: Intel AX210 160MHz, subsystem 8086:0024; override with
 	 * PROBE_DEV / PROBE_SUB / PROBE_HWREV (hex) to model other cards */
@@ -161,6 +165,19 @@ int main(void)
 	pdev = lkpi_pci_attach(&g);
 	fprintf(stderr, "probe: lkpi_pci_attach -> %s, irq %s\n",
 		pdev ? "bound" : "no driver", irq_connected ? "connected" : "not connected");
+	if (pdev && test_isr) {
+		/* a foreign interrupt on a shared line: NIC has nothing pending */
+		unsigned int mask_before = regs[0x00c / 4];
+		int claimed;
+
+		regs[0x008 / 4] = 0;			/* CSR_INT */
+		claimed = test_isr(test_isr_ctx);
+		fprintf(stderr, "probe: foreign interrupt %s, INT_MASK %s\n",
+			claimed ? "CLAIMED (bad)" : "passed on",
+			regs[0x00c / 4] == mask_before ? "untouched" : "CHANGED (bad)");
+		if (claimed || regs[0x00c / 4] != mask_before)
+			foreign_bad = 1;
+	}
 	sleep(6);	/* firmware load + alive wait (2 s) + teardown run in workers */
 	if (pdev)
 		lkpi_pci_detach(pdev);
@@ -172,6 +189,6 @@ int main(void)
 		irq_connected ? "STILL connected" : "released", leaked);
 	fflush(stderr);
 	/* PROBE_MAX_LEAK: tolerate known upstream leaks (see Makefile) */
-	_exit(pdev && !irq_connected &&
+	_exit(pdev && !irq_connected && !foreign_bad &&
 	      leaked <= (getenv("PROBE_MAX_LEAK") ? atoi(getenv("PROBE_MAX_LEAK")) : 0) ? 0 : 1);
 }

@@ -478,10 +478,12 @@ void lkpi_os_print(int level, const char *msg)
 {
 	/*
 	 * DPFLTR_ERROR_LEVEL is the only level shown by default (DbgView,
-	 * WinDbg) on every Windows version, so use it for everything up to
-	 * KERN_INFO; KERN_DEBUG goes to the trace level.
+	 * WinDbg) on every Windows version, so use it for everything. Debug
+	 * messages only exist when enabled (iwlwifi debug_level).
 	 */
-	ULONG l = level <= 6 ? DPFLTR_ERROR_LEVEL : DPFLTR_TRACE_LEVEL;
+	ULONG l = DPFLTR_ERROR_LEVEL;
+
+	(void)level;
 
 	DbgPrintEx(DPFLTR_IHVNETWORK_ID, l, "axwin: %s", msg);
 }

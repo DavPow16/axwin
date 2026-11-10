@@ -23,7 +23,8 @@
 #define CONFIG_MAC80211 1
 #define CONFIG_IWLWIFI 1
 #define CONFIG_IWLMVM 1
-#define CONFIG_IWLDVM 1		/* device tables only; dvm/ op mode not built */
+#define CONFIG_IWLDVM 1
+#define CONFIG_IWLWIFI_DEBUG 1	/* IWL_DEBUG_*; enabled per category via debug_level */		/* device tables only; dvm/ op mode not built */
 /* not (yet) built: MLD (Wi-Fi 7), CSME (MEI), debugfs, tracing, LEDs,
  * ACPI/UEFI tables, KUnit. */
 

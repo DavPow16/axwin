@@ -610,10 +610,14 @@ static int lkpi_printk_level(const char **fmt)
 int vprintk(const char *fmt, va_list args)
 {
 	char line[LKPI_LINE_MAX];
-	int level = lkpi_printk_level(&fmt);
+	const char *text = line;
 	int n = vscnprintf(line, sizeof(line), fmt, args);
+	int level;
 
-	lkpi_os_print(level, line);
+	/* the level may come from an argument (e.g. print_hex_dump's
+	 * "%s%s" with KERN_ERR), so parse it from the formatted text */
+	level = lkpi_printk_level(&text);
+	lkpi_os_print(level, text);
 	return n;
 }
 

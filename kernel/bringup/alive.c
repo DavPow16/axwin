@@ -13,10 +13,14 @@
  */
 #include <linux/module.h>
 #include <linux/slab.h>
+#include <linux/pci.h>
+#include <linux/interrupt.h>
 #include "iwl-drv.h"
 #include "iwl-trans.h"
 #include "iwl-op-mode.h"
 #include "iwl-prph.h"
+#include "iwl-csr.h"
+#include "iwl-modparams.h"
 #include "fw/img.h"
 #include "fw/notif-wait.h"
 #include "fw/api/alive.h"
@@ -94,6 +98,19 @@ static bool axw_alive_fn(struct iwl_notif_wait_data *notif_wait,
 	return true;
 }
 
+/* bring-up diagnostics: interrupt path counters and key registers */
+static void axw_dump_state(struct iwl_trans *trans, const char *why)
+{
+	struct pci_dev *pdev = to_pci_dev(trans->dev);
+
+	IWL_ERR(trans, "axwin: state after %s:\n", why);
+	lkpi_irq_debug_dump(pdev->irq);
+	IWL_ERR(trans, "axwin: CSR_INT 0x%08x INT_MASK 0x%08x FH_INT 0x%08x GP_CNTRL 0x%08x ICT 0x%08x\n",
+		iwl_trans_read32(trans, CSR_INT), iwl_trans_read32(trans, CSR_INT_MASK),
+		iwl_trans_read32(trans, CSR_FH_INT_STATUS), iwl_trans_read32(trans, CSR_GP_CNTRL),
+		iwl_trans_read32(trans, CSR_DRAM_INT_TBL_REG));
+}
+
 static int axw_run_alive_test(struct axw_alive *a)
 {
 	static const u16 alive_cmd[] = { UCODE_ALIVE_NTFY };
@@ -116,12 +133,14 @@ static int axw_run_alive_test(struct axw_alive *a)
 	ret = iwl_trans_start_fw(trans, a->fw, type, true);
 	if (ret) {
 		IWL_ERR(trans, "axwin: start_fw failed: %d\n", ret);
+		axw_dump_state(trans, "start_fw failure");
 		iwl_remove_notification(&a->notif_wait, &alive_wait);
 		return ret;
 	}
 	ret = iwl_wait_notification(&a->notif_wait, &alive_wait, ALIVE_TIMEOUT);
 	if (ret) {
 		IWL_ERR(trans, "axwin: no ALIVE from firmware (%d)\n", ret);
+		axw_dump_state(trans, "ALIVE timeout");
 		if (trans->mac_cfg->device_family >= IWL_DEVICE_FAMILY_22000)
 			IWL_ERR(trans, "axwin: SecBoot CPU1 0x%x CPU2 0x%x\n",
 				iwl_trans_read_umac_prph(trans, UMAG_SB_CPU_1_STATUS),
@@ -311,7 +330,11 @@ static const struct iwl_op_mode_ops axw_alive_ops = {
 
 static int __init axw_alive_init(void)
 {
-	int ret = iwl_opmode_register("iwlmvm", &axw_alive_ops);
+	int ret;
+
+	/* bring-up: log firmware loading, interrupts and general info */
+	iwlwifi_mod_params.debug_level |= IWL_DL_FW | IWL_DL_ISR | IWL_DL_INFO;
+	ret = iwl_opmode_register("iwlmvm", &axw_alive_ops);
 
 	if (!ret)
 		ret = iwl_opmode_register("iwldvm", &axw_dvm_ops);

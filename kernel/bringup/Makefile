@@ -20,8 +20,14 @@ libs:
 	$(MAKE) -C $(TOPDIR)/build/iwlwifi
 	$(MAKE) -C $(TOPDIR)/build/lkpi
 
-$(OUT)/axbringup.sys: $(OUT)/bringup.o $(OUT)/alive.o libs
-	$(KCC) $(KCFLAGS) $(KLDFLAGS) -o $@ $(OUT)/bringup.o $(OUT)/alive.o \
+$(OUT)/iwlwifi-intx.o: $(TOPDIR)/lkpi/glue/iwlwifi-intx.c
+	@mkdir -p $(OUT)
+	$(KCC) $(LKPI_CFLAGS) -I$(TOPDIR)/upstream/iwlwifi -DKBUILD_MODNAME='"iwlwifi"' -MMD -MP -c -o $@ $<
+
+GLUE := $(OUT)/iwlwifi-intx.o
+
+$(OUT)/axbringup.sys: $(OUT)/bringup.o $(OUT)/alive.o $(GLUE) libs
+	$(KCC) $(KCFLAGS) $(KLDFLAGS) -o $@ $(OUT)/bringup.o $(OUT)/alive.o $(GLUE) \
 		-Wl,--start-group $(LIBS) -Wl,--end-group \
 		-Wl,-Map,$(OUT)/axbringup.map $(KLIBS)
 	$(PECHECK) --target $(WINVER) --fix-checksum $@

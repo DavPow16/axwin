@@ -34,6 +34,13 @@ void disable_irq(unsigned int irq);
 void disable_irq_nosync(unsigned int irq);
 void enable_irq(unsigned int irq);
 void synchronize_irq(unsigned int irq);
+void lkpi_irq_debug_dump(unsigned int irq);	/* bring-up diagnostics */
+/*
+ * Shared INTx: for drivers whose hard handler claims every interrupt,
+ * register a check (called at DIRQL, MMIO only) that says whether the
+ * device is really asserting the line. Matched by hard handler.
+ */
+void lkpi_irq_register_ownership_check(irq_handler_t hard_handler, bool (*is_ours)(void *dev_id));
 /* tasklets: run from a DPC */
 struct tasklet_struct {
 	struct tasklet_struct *next;
