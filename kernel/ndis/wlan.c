@@ -64,6 +64,9 @@ struct axw_adapter {
 	struct sk_buff_head events;
 	struct work_struct ev_work;
 	struct delayed_work link_work;
+	struct work_struct connect_work;	/* runs axw_connect_now() */
+	struct axw_connect conn;		/* its parameters (req_lock not needed: */
+	u8 conn_ssid[32], conn_bssid[ETH_ALEN];	/*  one connect at a time, NDIS serializes) */
 	struct completion scan_done;
 	u32 seq;
 
@@ -624,7 +627,7 @@ static int axw_put_suites(struct sk_buff *msg, int attr, const u32 *s, int n)
 	return nla_put(msg, attr, n * sizeof(u32), s);
 }
 
-int axw_connect(struct axw_adapter *a, const struct axw_connect *c)
+static int axw_connect_now(struct axw_adapter *a, const struct axw_connect *c)
 {
 	bool wpa2 = c->auth == AXW_AUTH_WPA2 || c->auth == AXW_AUTH_WPA2_PSK;
 	bool wpa1 = c->auth == AXW_AUTH_WPA || c->auth == AXW_AUTH_WPA_PSK;
@@ -761,6 +764,39 @@ int axw_connect(struct axw_adapter *a, const struct axw_connect *c)
 		b ? " " : " (not seen) ", b ? b->bssid : (const u8 *)"\0\0\0\0\0\0", ret);
 	kfree(l);
 	return ret;
+}
+
+static void axw_connect_work(struct work_struct *work)
+{
+	struct axw_adapter *a = container_of(work, struct axw_adapter, connect_work);
+
+	if (!READ_ONCE(a->dying))
+		axw_connect_now(a, &a->conn);
+}
+
+/*
+ * Asynchronous: the result arrives as a link change. NDIS expects
+ * OID_802_11_SSID to complete promptly, and connecting can include a
+ * directed scan of several seconds.
+ */
+int axw_connect(struct axw_adapter *a, const struct axw_connect *c)
+{
+	if (!a->up)
+		return -ENETDOWN;
+	if (!c->ssid_len || c->ssid_len > 32)
+		return -EINVAL;
+	if (c->auth == AXW_AUTH_WPA_NONE)
+		return -EOPNOTSUPP;
+	flush_work(&a->connect_work);
+	a->conn = *c;
+	memcpy(a->conn_ssid, c->ssid, c->ssid_len);
+	a->conn.ssid = a->conn_ssid;
+	if (c->bssid) {
+		memcpy(a->conn_bssid, c->bssid, ETH_ALEN);
+		a->conn.bssid = a->conn_bssid;
+	}
+	schedule_work(&a->connect_work);
+	return 0;
 }
 
 int axw_disconnect(struct axw_adapter *a)
@@ -1155,6 +1191,7 @@ struct axw_adapter *axw_create(void *host, const struct axw_host_ops *ops)
 	skb_queue_head_init(&a->backlog);
 	INIT_WORK(&a->ev_work, axw_ev_work);
 	INIT_DELAYED_WORK(&a->link_work, axw_link_work);
+	INIT_WORK(&a->connect_work, axw_connect_work);
 	tasklet_setup(&a->tx_tasklet, axw_tx_tasklet);
 	a->family = lkpi_genl_family_id(NL80211_GENL_NAME);
 	a->req_ep = lkpi_nl_open(axw_req_rx, a);
@@ -1216,8 +1253,9 @@ int axw_bind_ifname(struct axw_adapter *a, const char *ifname, unsigned int time
 
 void axw_unbind(struct axw_adapter *a)
 {
-	axw_disconnect(a);
 	WRITE_ONCE(a->dying, true);
+	cancel_work_sync(&a->connect_work);
+	axw_disconnect(a);
 	a->up = false;
 	cancel_delayed_work_sync(&a->link_work);
 	cancel_work_sync(&a->ev_work);

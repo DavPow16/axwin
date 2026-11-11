@@ -225,13 +225,18 @@ out:
 static void axn_host_link(void *host, int up)
 {
 	struct axn_adapter *ad = host;
+	KIRQL old;
 
 	InterlockedExchange(&ad->connected, up ? 1 : 0);
 	if (!up)
 		ad->keys = 0;
+	AXN_LOG("media %s\n", up ? "connected" : "disconnected");
+	/* indicate at DISPATCH_LEVEL, as a DPC-driven miniport would */
+	KeRaiseIrql(DISPATCH_LEVEL, &old);
 	NdisMIndicateStatus(ad->handle, up ? NDIS_STATUS_MEDIA_CONNECT : NDIS_STATUS_MEDIA_DISCONNECT,
 			    NULL, 0);
 	NdisMIndicateStatusComplete(ad->handle);
+	KeLowerIrql(old);
 }
 
 static const struct axw_host_ops axn_host_ops = {
@@ -1016,7 +1021,11 @@ static NDIS_STATUS NTAPI axn_initialize(PNDIS_STATUS open_err, PUINT medium_inde
 
 	NdisMSetAttributesEx(handle, ad, 0,
 			     NDIS_ATTRIBUTE_DESERIALIZE | NDIS_ATTRIBUTE_BUS_MASTER |
-			     NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK, NdisInterfacePci);
+			     NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK |
+			     /* a set that talks to the stack may take a while; no
+			      * reset (and request abort) behind our back */
+			     NDIS_ATTRIBUTE_IGNORE_REQUEST_TIMEOUT |
+			     NDIS_ATTRIBUTE_IGNORE_PACKET_TIMEOUT, NdisInterfacePci);
 	NdisMGetDeviceProperty(handle, &ad->pdo, &ad->fdo, &ad->next, NULL, NULL);
 
 	NdisAllocatePacketPool(&st, &ad->pkt_pool, AXN_RX_POOL, PROTOCOL_RESERVED_SIZE_IN_PACKET);
