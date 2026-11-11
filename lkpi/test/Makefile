@@ -35,7 +35,7 @@ LCFLAGS := -MMD -MP -m32 -std=gnu11 -fms-extensions -O1 -g -fno-omit-frame-point
            -Werror=implicit-function-declaration -fsanitize=undefined \
            -fno-sanitize=alignment,shift,nonnull-attribute -fno-sanitize-recover=all -fno-strict-overflow
 
-all: $(OUT)/selftest $(OUT)/probe $(OUT)/stackprobe $(OUT)/hwsimtest
+all: $(OUT)/selftest $(OUT)/probe $(OUT)/stackprobe $(OUT)/hwsimtest $(OUT)/ndistest
 
 $(OUT)/%.o: $(TOPDIR)/lkpi/src/linux/%.c
 	@mkdir -p $(OUT)
@@ -57,7 +57,7 @@ $(OUT)/mvm/%.o: $(TOPDIR)/upstream/iwlwifi/mvm/%.c
 	@mkdir -p $(dir $@)
 	$(HCC) $(LCFLAGS) -Wno-override-init -I$(TOPDIR)/upstream/iwlwifi -DLKPI_MODULE_LEVEL=n -c -o $@ $<
 
-$(OUT)/scantest.o: $(TOPDIR)/kernel/axwin/scantest.c
+$(OUT)/scantest.o: $(TOPDIR)/kernel/scantest/scantest.c
 	$(HCC) $(LCFLAGS) -DLKPI_MODULE_LEVEL=o -c -o $@ $<
 
 $(OUT)/selftest.o: selftest.c
@@ -108,6 +108,16 @@ $(OUT)/hwsim_ap.o: hwsim_ap.c
 $(OUT)/hwsimtest: $(LINUX_OBJS) $(CRYPTO_OBJS) $(HWSIM_HOST_OBJS) $(OUT)/hwsim_main.o $(OUT)/host_os.o
 	$(HCC) -m32 -no-pie -fsanitize=undefined -fno-sanitize-recover=all -o $@ $^ -pthread
 
+# the miniport's Linux side (kernel/ndis/wlan.c) against hwsim: scan,
+# connect, data, CCMP/TKIP keys, disconnect
+NDIS_HOST_OBJS := $(filter-out $(OUT)/scantest.o,$(HWSIM_HOST_OBJS)) $(OUT)/wlan.o
+
+$(OUT)/wlan.o: $(TOPDIR)/kernel/ndis/wlan.c
+	$(HCC) $(LCFLAGS) -I$(TOPDIR)/kernel/ndis -DLKPI_MODULE_LEVEL=o -c -o $@ $<
+
+$(OUT)/ndistest: $(LINUX_OBJS) $(CRYPTO_OBJS) $(NDIS_HOST_OBJS) $(OUT)/ndistest_main.o $(OUT)/host_os.o
+	$(HCC) -m32 -no-pie -fsanitize=undefined -fno-sanitize-recover=all -o $@ $^ -pthread
+
 # the real op mode and wireless stack instead of the alive test
 $(OUT)/stackprobe: $(LINUX_OBJS) $(CRYPTO_OBJS) $(STACK_HOST_OBJS) $(OUT)/iwlwifi-intx.o \
 		$(addprefix $(OUT)/iwlwifi/,$(IWL_OBJS)) $(OUT)/probe_main.o $(OUT)/host_os.o
@@ -115,10 +125,12 @@ $(OUT)/stackprobe: $(LINUX_OBJS) $(CRYPTO_OBJS) $(STACK_HOST_OBJS) $(OUT)/iwlwif
 
 FW_DIR ?= $(TOPDIR)/../fw
 
-run: $(OUT)/selftest $(OUT)/probe $(OUT)/stackprobe $(OUT)/hwsimtest
+run: $(OUT)/selftest $(OUT)/probe $(OUT)/stackprobe $(OUT)/hwsimtest $(OUT)/ndistest
 	$(OUT)/selftest
 	# whole stack on mac80211_hwsim: AP on wlan1, scan from wlan0, teardown
 	$(OUT)/hwsimtest
+	# miniport logic on hwsim: connect, data, keys
+	$(OUT)/ndistest
 	# full stack (iwlmvm, mac80211, cfg80211, nl80211, scantest) on the fake
 	# AX210: genetlink self-check, then INIT firmware times out (no DMA)
 	LKPI_FW_DIR=$(FW_DIR) $(OUT)/stackprobe

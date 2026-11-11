@@ -93,6 +93,7 @@ struct net_device *alloc_netdev_mqs(int sizeof_priv, const char *name, unsigned 
 	dev->num_tx_queues = dev->real_num_tx_queues = txqs ? txqs : 1;
 	dev->dev_addr = dev->lkpi_dev_addr;
 	dev->mtu = 1500;
+	set_bit(__LINK_STATE_NOCARRIER, &dev->state);	/* until a driver says otherwise */
 	INIT_LIST_HEAD(&dev->napi_list);
 	__hw_addr_init(&dev->dev_addrs);
 	__hw_addr_init(&dev->mc);
@@ -448,21 +449,23 @@ void netif_tx_stop_queue_idx(struct net_device *dev, unsigned int q)
 	set_bit(q, &dev->lkpi_queue_stopped);
 }
 
+/* carrier is the __LINK_STATE_NOCARRIER bit, as in the kernel; it must
+ * not share a bit with __LINK_STATE_START (netif_running) */
 void netif_carrier_on(struct net_device *dev)
 {
-	if (!test_and_set_bit(0, &dev->state))
+	if (test_and_clear_bit(__LINK_STATE_NOCARRIER, &dev->state))
 		lkpi_netdev_notify(dev, LKPI_NETDEV_CARRIER_ON);
 }
 
 void netif_carrier_off(struct net_device *dev)
 {
-	if (test_and_clear_bit(0, &dev->state))
+	if (!test_and_set_bit(__LINK_STATE_NOCARRIER, &dev->state))
 		lkpi_netdev_notify(dev, LKPI_NETDEV_CARRIER_OFF);
 }
 
 bool netif_carrier_ok(const struct net_device *dev)
 {
-	return test_bit(0, &dev->state);
+	return !test_bit(__LINK_STATE_NOCARRIER, &dev->state);
 }
 
 /* ---- front-end hooks ---- */

@@ -218,7 +218,8 @@ int pskb_expand_head(struct sk_buff *skb, int nhead, int ntail, gfp_t gfp)
 {
 	struct skb_shared_info *osh = skb_shinfo(skb), *nsh;
 	unsigned int size = SKB_DATA_ALIGN((skb->end - skb->head) + nhead + ntail);
-	long off;
+	/* offsets, not pointer differences between two allocations (UB) */
+	size_t doff = skb->data - skb->head, toff = skb->tail - skb->head;
 	u8 *data;
 	int i;
 
@@ -247,12 +248,11 @@ int pskb_expand_head(struct sk_buff *skb, int nhead, int ntail, gfp_t gfp)
 	} else {
 		lkpi_skb_free_head(skb);
 	}
-	off = (data + nhead) - skb->head;
 	skb->head = data;
 	skb->head_frag = 0;
 	skb->lkpi_head_alloc = data;
-	skb->data += off;
-	skb->tail += off;
+	skb->data = data + nhead + doff;
+	skb->tail = data + nhead + toff;
 	skb->end = data + size;
 	if (skb->transport_header != (u16)~0U)
 		skb->transport_header += nhead;

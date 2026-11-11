@@ -1,4 +1,4 @@
-; axwin.inf - Linux wireless stack test driver for Intel Wi-Fi cards
+; axscan.inf - Linux wireless stack test driver for Intel Wi-Fi cards
 ; (32-bit Windows XP and later)
 ;
 ; Not a network driver yet: there is no NDIS miniport, so Windows sees no
@@ -29,7 +29,7 @@ DriverVer   = 11/10/2026,0.3.0.0
 1 = %DiskName%
 
 [SourceDisksFiles]
-axwin.sys                     = 1
+axscan.sys                     = 1
 regulatory.db                 = 1
 iwlwifi-ty-a0-gf-a0-89.ucode  = 1
 iwlwifi-ty-a0-gf-a0.pnvm      = 1
@@ -58,22 +58,22 @@ Fw.Common      = 12,axwin
 CopyFiles = Driver.Files, Fw.AX210, Fw.Common
 AddReg    = DebugFilter.AddReg
 [Install.AX210.NT.Services]
-AddService = axwin, 0x00000002, Service.Install
+AddService = axscan, 0x00000002, Service.Install
 
 [Install.AX200.NT]
 CopyFiles = Driver.Files, Fw.AX200, Fw.Common
 AddReg    = DebugFilter.AddReg
 [Install.AX200.NT.Services]
-AddService = axwin, 0x00000002, Service.Install
+AddService = axscan, 0x00000002, Service.Install
 
 [Install.7260.NT]
 CopyFiles = Driver.Files, Fw.7260, Fw.Common
 AddReg    = DebugFilter.AddReg
 [Install.7260.NT.Services]
-AddService = axwin, 0x00000002, Service.Install
+AddService = axscan, 0x00000002, Service.Install
 
 [Driver.Files]
-axwin.sys
+axscan.sys
 
 [Fw.AX210]
 iwlwifi-ty-a0-gf-a0-89.ucode
@@ -93,7 +93,7 @@ DisplayName   = %Svc.Desc%
 ServiceType   = 1               ; SERVICE_KERNEL_DRIVER
 StartType     = 3               ; SERVICE_DEMAND_START
 ErrorControl  = 1               ; SERVICE_ERROR_NORMAL
-ServiceBinary = %12%\axwin.sys
+ServiceBinary = %12%\axscan.sys
 
 [DebugFilter.AddReg]
 ; Vista and later filter kernel debug output; let ours through.
