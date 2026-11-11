@@ -20,6 +20,7 @@ extern void lkpi_test_dump_leaks(void);
 extern int hwsim_ap_ready, hwsim_ap_assocs;
 extern unsigned char hwsim_ap_addr[6];
 extern int hwsim_ap_start_5ghz(void);
+extern int hwsim_sta_recreate(const char *name);
 extern volatile int hwsim_ap_mute, hwsim_ap_auths;
 extern int hwsim_ap_add_key(const unsigned char *sta, unsigned int cipher, const unsigned char *key, int len);
 extern int axw_bind_ifname(struct axw_adapter *a, const char *ifname, unsigned int timeout_ms);
@@ -248,6 +249,32 @@ int main(void)
 		fprintf(stderr, "ndistest: silent AP: %d authentication frame(s) in 3 attempts\n", a1);
 		CHECK(a1 == 9 && !hs.link);
 		hwsim_ap_mute = 0;
+	}
+
+	/* the card's interface goes away and comes back (card reset, standby):
+	 * the adapter reports the link down, reopens it and reconnects */
+	{
+		int ev;
+
+		CHECK(axw_connect(sta, &c) == 0);
+		CHECK(wait_for(&hs.link, 1, 10000));
+		ping_pong(sta, &hs, sta_mac, ap, &ha, ap_mac, "before reset");
+		ev = hs.link_events;
+		CHECK(hwsim_sta_recreate("wlan0") == 0);
+		CHECK(wait_for(&hs.link_events, ev + 2, 15000) && hs.link);
+		axw_get_link(sta, &link);
+		fprintf(stderr, "ndistest: interface re-created: reconnected at %u MHz\n", link.freq_mhz);
+		ping_pong(sta, &hs, sta_mac, ap, &ha, ap_mac, "after reset");
+
+		/* standby: leave, interface goes, comes back on resume */
+		ev = hs.link_events;
+		axw_suspend(sta);
+		CHECK(wait_for(&hs.link_events, ev + 1, 2000) && !hs.link);
+		CHECK(hwsim_sta_recreate("wlan0") == 0);
+		CHECK(wait_for(&hs.link_events, ev + 2, 15000) && hs.link);
+		ping_pong(sta, &hs, sta_mac, ap, &ha, ap_mac, "after resume");
+		CHECK(axw_disconnect(sta) == 0);
+		CHECK(wait_for(&hs.link_events, ev + 3, 2000) && !hs.link);
 	}
 
 	axw_unbind(sta);

@@ -53,6 +53,9 @@ struct axw_adapter {
 	void *pdev;
 	char match_name[IFNAMSIZ];	/* host tests: bind by interface name */
 	struct completion bound;
+	bool was_bound;			/* later interfaces of the card: rebind_work */
+	bool want_conn;			/* Windows asked to connect, not to disconnect */
+	struct work_struct rebind_work;
 	struct net_device *dev;		/* set once bound; rtnl for teardown */
 	int ifindex;
 	bool up;
@@ -1039,6 +1042,7 @@ int axw_connect(struct axw_adapter *a, const struct axw_connect *c)
 		return -EOPNOTSUPP;
 	flush_work(&a->connect_work);
 	a->conn_tries = 1;
+	a->want_conn = true;
 	a->conn = *c;
 	memcpy(a->conn_ssid, c->ssid, c->ssid_len);
 	a->conn.ssid = a->conn_ssid;
@@ -1054,6 +1058,7 @@ int axw_connect(struct axw_adapter *a, const struct axw_connect *c)
 int axw_disconnect(struct axw_adapter *a)
 {
 	a->conn_tries = 0;
+	a->want_conn = false;
 	return axw_disconnect_now(a);
 }
 
@@ -1318,11 +1323,21 @@ void axw_tx_free(void *pkt)
 	kfree_skb(pkt);
 }
 
-/* hand one frame to mac80211; false if its queue is stopped */
+/*
+ * hand one frame to mac80211; false if its queue is stopped. Under
+ * rcu_read_lock: the interface can go away (card reset, standby), and
+ * unregistering waits for RCU readers before freeing it.
+ */
 static bool axw_xmit_one(struct axw_adapter *a, struct sk_buff *skb)
 {
-	struct net_device *dev = a->dev;
+	struct net_device *dev = READ_ONCE(a->dev);
 	u16 q = 0;
+
+	if (!dev || !READ_ONCE(a->up)) {
+		kfree_skb(skb);
+		return true;	/* consumed */
+	}
+	skb->dev = dev;
 	netdev_tx_t ret;
 
 	if (dev->netdev_ops->ndo_select_queue)
@@ -1363,11 +1378,10 @@ void axw_tx_send(struct axw_adapter *a, void *pkt)
 	const struct ethhdr *eth = (const struct ethhdr *)skb->data;
 	unsigned int len = skb->len;
 
-	if (!a->up || !a->dev) {
+	if (!READ_ONCE(a->up)) {
 		kfree_skb(skb);
 		return;
 	}
-	skb->dev = a->dev;
 	skb_reset_mac_header(skb);
 	skb_set_network_header(skb, ETH_HLEN);
 	skb->protocol = eth_proto_is_802_3(eth->h_proto) ? eth->h_proto : htons(ETH_P_802_2);
@@ -1422,12 +1436,17 @@ static int axw_netdev_notify(struct notifier_block *nb, unsigned long event, voi
 		     a->pdev && wiphy_dev(dev->ieee80211_ptr->wiphy) == &((struct pci_dev *)a->pdev)->dev)) {
 			a->dev = dev;
 			a->ifindex = dev->ifindex;
-			complete(&a->bound);
+			if (a->was_bound)
+				schedule_work(&a->rebind_work);	/* card reset or resumed */
+			else
+				complete(&a->bound);
 			break;
 		}
 		if (event == NETDEV_UNREGISTER && a->dev == dev) {
 			a->up = false;
 			a->dev = NULL;
+			if (a->was_bound)
+				schedule_work(&a->rebind_work);
 			break;
 		}
 	}
@@ -1436,6 +1455,8 @@ static int axw_netdev_notify(struct notifier_block *nb, unsigned long event, voi
 }
 
 static struct notifier_block axw_nb = { .notifier_call = axw_netdev_notify };
+
+static void axw_rebind_work(struct work_struct *work);
 
 struct axw_adapter *axw_create(void *host, const struct axw_host_ops *ops)
 {
@@ -1456,6 +1477,7 @@ struct axw_adapter *axw_create(void *host, const struct axw_host_ops *ops)
 	INIT_WORK(&a->ev_work, axw_ev_work);
 	INIT_DELAYED_WORK(&a->link_work, axw_link_work);
 	INIT_WORK(&a->connect_work, axw_connect_work);
+	INIT_WORK(&a->rebind_work, axw_rebind_work);
 	tasklet_setup(&a->tx_tasklet, axw_tx_tasklet);
 	a->family = lkpi_genl_family_id(NL80211_GENL_NAME);
 	a->req_ep = lkpi_nl_open(axw_req_rx, a);
@@ -1476,6 +1498,60 @@ struct axw_adapter *axw_create(void *host, const struct axw_host_ops *ops)
 	return a;
 }
 
+static int axw_open(struct axw_adapter *a)
+{
+	int ret;
+
+	rtnl_lock();
+	ret = a->dev ? dev_open(a->dev, NULL) : -ENODEV;
+	if (!ret) {
+		/* no multicast list from Windows yet: take all multicast */
+		a->dev->flags |= IFF_ALLMULTI;
+		if (a->dev->netdev_ops->ndo_set_rx_mode)
+			a->dev->netdev_ops->ndo_set_rx_mode(a->dev);
+		a->up = true;
+	}
+	rtnl_unlock();
+	if (!ret)
+		axw_apply_width(a);
+	return ret;
+}
+
+/*
+ * The card's interface went away (card reset, standby) or came back: the
+ * Windows adapter stays; report the link down, and when the interface is
+ * back open it and reconnect if Windows still wants to be connected.
+ */
+static void axw_rebind_work(struct work_struct *work)
+{
+	struct axw_adapter *a = container_of(work, struct axw_adapter, rebind_work);
+	int ret;
+
+	if (READ_ONCE(a->dying))
+		return;
+	if (!a->up) {
+		cancel_delayed_work_sync(&a->link_work);
+		axw_set_link_down(a);
+		skb_queue_purge(&a->backlog);
+	}
+	if (!a->dev) {
+		pr_info("axw: wireless interface gone\n");
+		return;
+	}
+	if (a->up)
+		return;
+	ret = axw_open(a);
+	pr_info("axw: wireless interface back (%s): %d\n", a->dev ? a->dev->name : "?", ret);
+	if (ret)
+		return;
+	if (a->want_conn) {
+		a->conn_tries = 1;
+		schedule_work(&a->connect_work);
+	} else {
+		axw_scan(a, NULL, 0);
+	}
+}
+
 int axw_bind(struct axw_adapter *a, void *pdev, unsigned int timeout_ms)
 {
 	struct net_device *dev;
@@ -1491,17 +1567,8 @@ int axw_bind(struct axw_adapter *a, void *pdev, unsigned int timeout_ms)
 		pr_info("axw: no wireless interface after %u ms\n", timeout_ms);
 		return -ETIMEDOUT;
 	}
-	rtnl_lock();
-	ret = a->dev ? dev_open(a->dev, NULL) : -ENODEV;
-	if (!ret) {
-		/* no multicast list from Windows yet: take all multicast */
-		a->dev->flags |= IFF_ALLMULTI;
-		if (a->dev->netdev_ops->ndo_set_rx_mode)
-			a->dev->netdev_ops->ndo_set_rx_mode(a->dev);
-		a->up = true;
-	}
-	rtnl_unlock();
-	axw_apply_width(a);
+	ret = axw_open(a);
+	a->was_bound = true;
 	pr_info("axw: bound to %s (%pM): %d\n", a->dev ? a->dev->name : "?",
 		a->dev ? a->dev->dev_addr : (const u8 *)"\0\0\0\0\0\0", ret);
 	if (!ret)
@@ -1516,9 +1583,18 @@ int axw_bind_ifname(struct axw_adapter *a, const char *ifname, unsigned int time
 	return axw_bind(a, NULL, timeout_ms);
 }
 
+void axw_suspend(struct axw_adapter *a)
+{
+	cancel_work_sync(&a->connect_work);
+	axw_disconnect_now(a);		/* keeps want_conn */
+	cancel_delayed_work_sync(&a->link_work);
+	axw_set_link_down(a);
+}
+
 void axw_unbind(struct axw_adapter *a)
 {
 	WRITE_ONCE(a->dying, true);
+	cancel_work_sync(&a->rebind_work);
 	cancel_work_sync(&a->connect_work);
 	axw_disconnect(a);
 	a->up = false;

@@ -59,6 +59,7 @@ struct axn_adapter {
 	NDIS_802_11_SSID	desired_ssid;
 	UCHAR			desired_bssid[6];
 	BOOLEAN			have_bssid;
+	BOOLEAN			powered_down;	/* D1-D3: card unbound */
 	ULONG			keys;		/* keys installed since last disassociation */
 
 	/* the one pending set request (NDIS 5 sends one at a time) */
@@ -269,7 +270,7 @@ static const NDIS_OID axn_oids[] = {
 	OID_802_11_ADD_WEP, OID_802_11_REMOVE_WEP, OID_802_11_ADD_KEY, OID_802_11_REMOVE_KEY,
 	OID_802_11_DISASSOCIATE, OID_802_11_PRIVACY_FILTER, OID_802_11_RELOAD_DEFAULTS,
 	OID_802_11_ASSOCIATION_INFORMATION, OID_802_11_CAPABILITY, OID_802_11_PMKID,
-	OID_PNP_QUERY_POWER, OID_PNP_SET_POWER,
+	OID_PNP_CAPABILITIES, OID_PNP_QUERY_POWER, OID_PNP_SET_POWER,
 };
 
 static const char axn_vendor_desc[] = "axwin Intel Wi-Fi (Linux iwlwifi + mac80211)";
@@ -420,6 +421,7 @@ static NDIS_STATUS NTAPI axn_query(NDIS_HANDLE ctx, NDIS_OID oid, PVOID buf, ULO
 			NDIS_802_11_NETWORK_TYPE t[3];
 		} types;
 		NDIS_802_11_PMKID pmkid;
+		NDIS_PNP_CAPABILITIES pnp;
 	} v;
 	const void *src = &v;
 	ULONG n = sizeof(ULONG);
@@ -523,6 +525,18 @@ static NDIS_STATUS NTAPI axn_query(NDIS_HANDLE ctx, NDIS_OID oid, PVOID buf, ULO
 	case OID_802_3_XMIT_ONE_COLLISION:
 	case OID_802_3_XMIT_MORE_COLLISIONS:
 		v.u32 = 0;
+		break;
+	/*
+	 * Power management: answering this tells NDIS the adapter can be
+	 * put in D3 and back instead of being halted around standby. No
+	 * wake-up (Wake on LAN) support.
+	 */
+	case OID_PNP_CAPABILITIES:
+		v.pnp.Flags = 0;
+		v.pnp.WakeUpCapabilities.MinMagicPacketWakeUp = NdisDeviceStateUnspecified;
+		v.pnp.WakeUpCapabilities.MinPatternWakeUp = NdisDeviceStateUnspecified;
+		v.pnp.WakeUpCapabilities.MinLinkChangeWakeUp = NdisDeviceStateUnspecified;
+		n = sizeof(v.pnp);
 		break;
 	case OID_PNP_QUERY_POWER:
 		n = 0;
@@ -739,6 +753,24 @@ static VOID NTAPI axn_set_worker(PNDIS_WORK_ITEM item, PVOID ctx)
 		ad->have_bssid = TRUE;
 		axn_do_connect(ad);
 		break;
+	case OID_PNP_SET_POWER: {
+		NDIS_DEVICE_POWER_STATE ps = *(NDIS_DEVICE_POWER_STATE *)buf;
+
+		if (ps == NdisDeviceStateD0) {
+			if (ad->powered_down) {
+				ret = lkpi_pci_power_up(ad->pdev);
+				AXN_LOG("power on (D0): card %d\n", ret);
+				ad->powered_down = FALSE;
+				ret = 0;	/* not fatal: the adapter stays, without a card */
+			}
+		} else if (!ad->powered_down) {
+			AXN_LOG("power off (D%d)\n", (int)ps - 1);
+			axw_suspend(ad->ax);
+			lkpi_pci_power_down(ad->pdev);
+			ad->powered_down = TRUE;
+		}
+		break;
+	}
 	case OID_802_11_DISASSOCIATE:
 		ret = axw_disconnect(ad->ax);
 		ad->desired_ssid.SsidLength = 0;
@@ -829,9 +861,9 @@ static NDIS_STATUS NTAPI axn_set(NDIS_HANDLE ctx, NDIS_OID oid, PVOID buf, ULONG
 		ad->mcast_count = len / 6;
 		*read = len;
 		return NDIS_STATUS_SUCCESS;
-	case OID_PNP_SET_POWER:
-		*read = len;
-		return NDIS_STATUS_SUCCESS;
+	case OID_PNP_SET_POWER:		/* in the worker: unbinds/rebinds the card */
+		if (len < sizeof(NDIS_DEVICE_POWER_STATE)) { need = sizeof(NDIS_DEVICE_POWER_STATE); break; }
+		break;
 
 	case OID_802_11_INFRASTRUCTURE_MODE:
 		if (len < 4) { need = 4; break; }

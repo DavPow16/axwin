@@ -39,6 +39,9 @@ struct axw_config {
 };
 void axw_set_config(struct axw_adapter *a, const struct axw_config *c);
 void axw_unbind(struct axw_adapter *a);
+/* standby: leave the network (the request is kept: on resume the card's
+ * interface comes back and the connection is made again) */
+void axw_suspend(struct axw_adapter *a);
 void axw_destroy(struct axw_adapter *a);
 
 /* ---- data path (<= DISPATCH_LEVEL) ---- */

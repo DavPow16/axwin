@@ -115,7 +115,9 @@ int lkpi_init(void);				/* once, from DriverEntry */
 void lkpi_exit(void);
 void *lkpi_pci_attach(const struct lkpi_os_pci_glue *glue);	/* probe; NULL if no driver */
 void lkpi_pci_detach(void *pdev);
-int lkpi_pci_suspend(void *pdev);
-int lkpi_pci_resume(void *pdev);
+/* standby: unbind the driver (card about to lose power) / restore the
+ * PCI config and bind it again; the driver re-creates its interfaces */
+int lkpi_pci_power_down(void *pdev);
+int lkpi_pci_power_up(void *pdev);
 
 #endif

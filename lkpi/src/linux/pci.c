@@ -296,15 +296,93 @@ int pci_disable_link_state(struct pci_dev *pdev, int state)
 	return pcie_capability_clear_and_set_word(pdev, PCI_EXP_LNKCTL, clear, 0);
 }
 
+/*
+ * Card recovery. A card that resets itself (PCIe link drop, power
+ * glitch) comes back with memory decoding off and its BARs cleared, and
+ * only Windows' PCI driver would set them up again (at the next boot).
+ * Keep the header as Windows configured it and write it back.
+ */
+static void lkpi_pci_save_config(struct lkpi_pci_dev *lp)
+{
+	struct pci_dev *pdev = &lp->pdev;
+	int i;
+
+	for (i = 0; i < 16; i++)
+		pci_read_config_dword(pdev, i * 4, &lp->saved_cfg[i]);
+	if (pdev->pcie_cap) {
+		pcie_capability_read_word(pdev, PCI_EXP_DEVCTL, &lp->saved_exp[0]);
+		pcie_capability_read_word(pdev, PCI_EXP_LNKCTL, &lp->saved_exp[1]);
+		pcie_capability_read_word(pdev, PCI_EXP_DEVCTL2, &lp->saved_exp[2]);
+	}
+}
+
+static int lkpi_pci_restore_config(struct lkpi_pci_dev *lp)
+{
+	struct pci_dev *pdev = &lp->pdev;
+	u32 id, v;
+	u16 cmd;
+	int i;
+
+	pci_read_config_dword(pdev, PCI_VENDOR_ID, &id);
+	if (id != lp->saved_cfg[0]) {
+		pci_err(pdev, "card not answering on the bus (id %08x)\n", id);
+		return -ENODEV;
+	}
+	pci_read_config_word(pdev, PCI_COMMAND, &cmd);
+	pci_read_config_dword(pdev, PCI_BASE_ADDRESS_0, &v);
+	pci_info(pdev, "restoring PCI config (command %04x, BAR0 %08x; set up: %04x, %08x)\n",
+		 cmd, v, lp->saved_cfg[1] & 0xffff, lp->saved_cfg[4]);
+	pci_write_config_word(pdev, PCI_COMMAND, 0);
+	for (i = PCI_BASE_ADDRESS_0; i <= PCI_BASE_ADDRESS_5; i += 4)
+		pci_write_config_dword(pdev, i, lp->saved_cfg[i / 4]);
+	pci_write_config_dword(pdev, PCI_ROM_ADDRESS, lp->saved_cfg[PCI_ROM_ADDRESS / 4]);
+	pci_write_config_byte(pdev, PCI_CACHE_LINE_SIZE, lp->saved_cfg[3] & 0xff);
+	pci_write_config_byte(pdev, PCI_LATENCY_TIMER, (lp->saved_cfg[3] >> 8) & 0xff);
+	pci_write_config_byte(pdev, PCI_INTERRUPT_LINE, lp->saved_cfg[15] & 0xff);
+	if (pdev->pcie_cap) {
+		pcie_capability_write_word(pdev, PCI_EXP_DEVCTL, lp->saved_exp[0]);
+		pcie_capability_write_word(pdev, PCI_EXP_LNKCTL, lp->saved_exp[1]);
+		pcie_capability_write_word(pdev, PCI_EXP_DEVCTL2, lp->saved_exp[2]);
+		pcie_capability_write_word(pdev, PCI_EXP_DEVSTA, 0x000f);	/* clear errors */
+	}
+	pci_write_config_word(pdev, PCI_STATUS, 0xffff);			/* clear errors */
+	pci_write_config_word(pdev, PCI_COMMAND, lp->saved_cfg[1] & 0xffff);
+	return 0;
+}
+
 int pci_reset_function(struct pci_dev *dev)
 {
 	pci_warn(dev, "function reset not supported\n");
 	return -ENOTTY;
 }
 
+static int lkpi_queue_reprobe(struct device *dev, bool release_only, bool restore);
+
+/*
+ * The driver found its device inaccessible (iwlwifi with remove_when_gone,
+ * on CSR reads of 0xffffffff): rebuild it in place, the Windows adapter
+ * staying up. A few times; a card that keeps falling off stays down.
+ */
 void pci_stop_and_remove_bus_device(struct pci_dev *dev)
 {
-	pci_warn(dev, "device removal requested; disable/enable the adapter to recover\n");
+	struct lkpi_pci_dev *lp = to_lkpi_pci(dev);
+	unsigned long oldest = lp->recovered[0];
+	int i, slot = 0;
+
+	for (i = 1; i < ARRAY_SIZE(lp->recovered); i++)
+		if (time_before(lp->recovered[i], oldest)) {
+			oldest = lp->recovered[i];
+			slot = i;
+		}
+	if (oldest && time_before(jiffies, oldest + 10 * 60 * HZ)) {
+		pci_err(dev, "card lost again (%d times in 10 minutes); giving up - disable and enable the adapter to retry\n",
+			(int)ARRAY_SIZE(lp->recovered) + 1);
+		lkpi_queue_reprobe(&dev->dev, true, false);
+		return;
+	}
+	lp->recovered[slot] = jiffies | 1;
+	pci_warn(dev, "card inaccessible; resetting it\n");
+	lkpi_queue_reprobe(&dev->dev, false, true);
 }
 
 unsigned int pci_rescan_bus(struct pci_bus *bus)
@@ -398,6 +476,7 @@ static int lkpi_pci_try_bind(struct lkpi_pci_dev *lp, struct pci_driver *drv)
 		return -ENODEV;
 	lp->pdev.driver = drv;
 	lp->pdev.dev.driver = &drv->driver;
+	lp->drv = drv;
 	ret = drv->probe(&lp->pdev, id);
 	if (ret) {
 		pci_err(&lp->pdev, "probe with driver %s failed: %d\n", drv->name, ret);
@@ -473,6 +552,7 @@ void *lkpi_pci_attach(const struct lkpi_os_pci_glue *glue)
 	pdev->revision = class_rev & 0xff;
 	pdev->class = class_rev >> 8;
 	pdev->pcie_cap = pci_find_capability(pdev, PCI_CAP_ID_EXP);
+	lkpi_pci_save_config(lp);
 
 	pci_info(pdev, "[%04x:%04x] subsystem [%04x:%04x] rev %02x irq %u\n",
 		 pdev->vendor, pdev->device, pdev->subsystem_vendor,
@@ -526,20 +606,43 @@ void lkpi_pci_detach(void *p)
 	kfree(lp);
 }
 
-int lkpi_pci_suspend(void *p)
+/*
+ * Standby. Unbinding is what the driver's remove path does on every
+ * card; its suspend path expects Linux's system-sleep sequence
+ * (mac80211/cfg80211 suspend first), which Windows does not drive.
+ */
+int lkpi_pci_power_down(void *p)
 {
 	struct pci_dev *pdev = p;
-	const struct dev_pm_ops *pm = pdev->dev.driver ? pdev->dev.driver->pm : NULL;
 
-	return pm && pm->suspend ? pm->suspend(&pdev->dev) : 0;
+	flush_scheduled_work();		/* a queued reprobe first */
+	pci_lock_rescan_remove();
+	mutex_lock(&lkpi_pci_mutex);
+	lkpi_pci_unbind(pdev);
+	mutex_unlock(&lkpi_pci_mutex);
+	pci_unlock_rescan_remove();
+	return 0;
 }
 
-int lkpi_pci_resume(void *p)
+int lkpi_pci_power_up(void *p)
 {
 	struct pci_dev *pdev = p;
-	const struct dev_pm_ops *pm = pdev->dev.driver ? pdev->dev.driver->pm : NULL;
+	struct lkpi_pci_dev *lp = to_lkpi_pci(pdev);
+	int ret = -ENODEV;
 
-	return pm && pm->resume ? pm->resume(&pdev->dev) : 0;
+	pci_lock_rescan_remove();
+	mutex_lock(&lkpi_pci_mutex);
+	if (!pdev->driver && lp->drv) {
+		/* Windows restores the header on D0; writing it again is harmless */
+		ret = lkpi_pci_restore_config(lp);
+		if (!ret)
+			ret = lkpi_pci_try_bind(lp, lp->drv);
+	} else if (pdev->driver) {
+		ret = 0;
+	}
+	mutex_unlock(&lkpi_pci_mutex);
+	pci_unlock_rescan_remove();
+	return ret;
 }
 
 /* ---- driver-requested rebind (firmware recovery) ---- */
@@ -548,23 +651,29 @@ struct lkpi_reprobe {
 	struct work_struct work;
 	struct pci_dev *pdev;
 	bool release_only;
+	bool restore;		/* rewrite the PCI config before binding */
 };
 
 static void lkpi_reprobe_work(struct work_struct *w)
 {
 	struct lkpi_reprobe *r = container_of(w, struct lkpi_reprobe, work);
 	struct pci_dev *pdev = r->pdev;
-	struct pci_driver *drv = pdev->driver;
+	struct lkpi_pci_dev *lp = to_lkpi_pci(pdev);
+	struct pci_driver *drv = lp->drv;
 
+	pci_lock_rescan_remove();	/* after the requester's own removal work */
 	mutex_lock(&lkpi_pci_mutex);
 	lkpi_pci_unbind(pdev);
-	if (!r->release_only && drv)
-		lkpi_pci_try_bind(to_lkpi_pci(pdev), drv);
+	if (!r->release_only && drv && (!r->restore || lkpi_pci_restore_config(lp) == 0)) {
+		if (lkpi_pci_try_bind(lp, drv) == 0 && r->restore)
+			pci_info(pdev, "card reset and back up\n");
+	}
 	mutex_unlock(&lkpi_pci_mutex);
+	pci_unlock_rescan_remove();
 	kfree(r);
 }
 
-static int lkpi_queue_reprobe(struct device *dev, bool release_only)
+static int lkpi_queue_reprobe(struct device *dev, bool release_only, bool restore)
 {
 	struct lkpi_reprobe *r = kzalloc(sizeof(*r), GFP_ATOMIC);
 
@@ -573,6 +682,7 @@ static int lkpi_queue_reprobe(struct device *dev, bool release_only)
 	INIT_WORK(&r->work, lkpi_reprobe_work);
 	r->pdev = to_pci_dev(dev);
 	r->release_only = release_only;
+	r->restore = restore;
 	schedule_work(&r->work);
 	return 0;
 }
@@ -583,12 +693,12 @@ int device_reprobe(struct device *dev)
 {
 	if (dev->bus != &pci_bus_type)
 		return -EOPNOTSUPP;
-	return lkpi_queue_reprobe(dev, false);
+	return lkpi_queue_reprobe(dev, false, false);
 }
 
 void device_release_driver(struct device *dev)
 {
 	if (dev->bus != &pci_bus_type)
 		return;		/* non-bus devices (class devices) have no driver */
-	lkpi_queue_reprobe(dev, true);
+	lkpi_queue_reprobe(dev, true, false);
 }

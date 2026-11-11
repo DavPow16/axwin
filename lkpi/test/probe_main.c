@@ -21,6 +21,8 @@ extern int lkpi_test_quiet;
 extern int lkpi_test_live_allocs;
 extern int lkpi_test_track;
 extern void lkpi_test_dump_leaks(void);
+extern void pci_stop_and_remove_bus_device(void *pdev);	/* struct pci_dev * */
+
 
 static unsigned char cfg[4096];
 static int irq_connected;
@@ -41,8 +43,6 @@ static int cfg_write(void *ctx, unsigned int off, const void *buf, unsigned int 
 	(void)ctx;
 	if (off + len > 256)
 		return 0;
-	if (off >= 0x10 && off < 0x28)
-		return len;	/* BARs are read-only here */
 	memcpy(cfg + off, buf, len);
 	return len;
 }
@@ -103,14 +103,54 @@ static void *sim_main(void *a)
 }
 
 static void put16(int off, unsigned v) { cfg[off] = v; cfg[off + 1] = v >> 8; }
+static unsigned get32(int off) { return cfg[off] | cfg[off + 1] << 8 | cfg[off + 2] << 16 | (unsigned)cfg[off + 3] << 24; }
 static void put32(int off, unsigned v) { put16(off, v & 0xffff); put16(off + 2, v >> 16); }
+
+/*
+ * PROBE_CYCLE: the card resets itself (memory decoding off, BAR0
+ * cleared), the driver reports it gone and lkpi rebuilds it; then a
+ * standby cycle. Returns nonzero on failure.
+ */
+static int probe_cycle(void *pdev)
+{
+	int bad = 0;
+
+	cfg[0x04] = cfg[0x05] = 0;		/* command */
+	memset(cfg + 0x10, 0, 4);
+	cfg[0x10] = 0x04;			/* BAR0: 64-bit, address 0 */
+	irq_connected = 0;
+	pci_stop_and_remove_bus_device(pdev);
+	/* re-probed when the interrupt is connected again (the fake card's
+	 * firmware never answers, and iwlwifi lets go of it seconds later) */
+	{
+		int i;
+
+		for (i = 0; i < 300 && !irq_connected; i++)
+			usleep(10000);
+	}
+	fprintf(stderr, "probe: after reset: command %04x, BAR0 %08x, irq %s\n",
+		get32(0x04) & 0xffff, get32(0x10), irq_connected ? "connected" : "NOT connected");
+	if (!(get32(0x04) & 0x2) || get32(0x10) != 0xfe000004 || !irq_connected)
+		bad = 1;
+	sleep(6);	/* firmware wait and release */
+
+	lkpi_pci_power_down(pdev);
+	fprintf(stderr, "probe: power down: irq %s\n", irq_connected ? "STILL connected" : "released");
+	bad |= irq_connected;
+	sleep(1);
+	bad |= lkpi_pci_power_up(pdev) != 0;
+	fprintf(stderr, "probe: power up: irq %s\n", irq_connected ? "connected" : "NOT connected");
+	bad |= !irq_connected;
+	sleep(6);
+	return bad;
+}
 
 int main(void)
 {
 	struct lkpi_os_pci_glue g;
 	unsigned int *regs;
 	void *pdev;
-	int before, leaked, foreign_bad = 0;
+	int before, leaked, foreign_bad = 0, cycle_bad = 0;
 
 	/* default: Intel AX210 160MHz, subsystem 8086:0024; override with
 	 * PROBE_DEV / PROBE_SUB / PROBE_HWREV (hex) to model other cards */
@@ -179,6 +219,8 @@ int main(void)
 			foreign_bad = 1;
 	}
 	sleep(6);	/* firmware load + alive wait (2 s) + teardown run in workers */
+	if (pdev && getenv("PROBE_CYCLE"))
+		cycle_bad = probe_cycle(pdev);
 	if (pdev)
 		lkpi_pci_detach(pdev);
 	sleep(1);	/* deferred frees (RCU, work items) */
@@ -189,6 +231,6 @@ int main(void)
 		irq_connected ? "STILL connected" : "released", leaked);
 	fflush(stderr);
 	/* PROBE_MAX_LEAK: tolerate known upstream leaks (see Makefile) */
-	_exit(pdev && !irq_connected && !foreign_bad &&
+	_exit(pdev && !irq_connected && !foreign_bad && !cycle_bad &&
 	      leaked <= (getenv("PROBE_MAX_LEAK") ? atoi(getenv("PROBE_MAX_LEAK")) : 0) ? 0 : 1);
 }

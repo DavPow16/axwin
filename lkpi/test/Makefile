@@ -138,7 +138,8 @@ run: $(OUT)/selftest $(OUT)/probe $(OUT)/stackprobe $(OUT)/hwsimtest $(OUT)/ndis
 	$(OUT)/ndistest
 	# full stack (iwlmvm, mac80211, cfg80211, nl80211, scantest) on the fake
 	# AX210: genetlink self-check, then INIT firmware times out (no DMA)
-	LKPI_FW_DIR=$(FW_DIR) $(OUT)/stackprobe
+	# ... then a card reset (recovery) and a standby cycle
+	PROBE_CYCLE=1 LKPI_FW_DIR=$(FW_DIR) $(OUT)/stackprobe
 	LKPI_FW_DIR=$(FW_DIR) $(OUT)/probe
 	# 7260 (MVM, gen1 transport) and 6205 (DVM): firmware upload needs
 	# real DMA, so these stop at "Failed to load firmware chunk".

@@ -11,6 +11,10 @@ struct lkpi_pci_dev {
 	struct pci_bus		bus;
 	struct lkpi_os_pci_glue	glue;
 	struct list_head	list;
+	struct pci_driver	*drv;		/* last bound driver (rebinds) */
+	u32			saved_cfg[16];	/* config header as Windows set it up */
+	u16			saved_exp[3];	/* PCIe DEVCTL, LNKCTL, DEVCTL2 */
+	unsigned long		recovered[3];	/* jiffies of the last recoveries */
 };
 static inline struct lkpi_pci_dev *to_lkpi_pci(struct pci_dev *p)
 {

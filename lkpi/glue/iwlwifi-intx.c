@@ -1,5 +1,6 @@
 /*
- * Shared-INTx ownership check for iwlwifi.
+ * Shared-INTx ownership check for iwlwifi, and its module settings for
+ * the Windows build.
  *
  * iwlwifi's hard handler (iwl_pcie_isr) claims every interrupt and masks
  * the NIC, trusting the threaded handler to sort it out. On Windows XP
@@ -23,6 +24,7 @@
 #include "iwl-trans.h"
 #include "iwl-csr.h"
 #include "pcie/internal.h"
+#include "iwl-modparams.h"
 
 /* called at DIRQL: MMIO and memory reads only */
 static bool iwl_intx_is_ours(void *dev_id)
@@ -46,6 +48,13 @@ static bool iwl_intx_is_ours(void *dev_id)
 static int __init iwl_intx_init(void)
 {
 	lkpi_irq_register_ownership_check(iwl_pcie_isr, iwl_intx_is_ours);
+	/*
+	 * A card that stops answering (reads of 0xffffffff, e.g. after it
+	 * reset itself) is "removed": lkpi restores its PCI config and
+	 * probes it again (pci_stop_and_remove_bus_device). Off by default
+	 * on Linux, where nothing would bring it back.
+	 */
+	iwlwifi_mod_params.remove_when_gone = true;
 	return 0;
 }
 module_init(iwl_intx_init);

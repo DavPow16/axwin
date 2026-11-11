@@ -23,6 +23,7 @@
 #include <linux/workqueue.h>
 #include <linux/delay.h>
 #include <net/cfg80211.h>
+#include "../../upstream/net/wireless/core.h"	/* wiphy_to_rdev: the wiphy index */
 #include <net/netlink.h>
 #include <net/genetlink.h>
 #include <uapi/linux/nl80211.h>
@@ -356,6 +357,51 @@ static bool ap_can_tx(u32 freq)
 	}
 	rtnl_unlock();
 	return ok;
+}
+
+/*
+ * Remove the station interface @name and create it again, as a card
+ * re-probe does (the netdev goes away and a new one appears).
+ */
+int hwsim_sta_recreate(const char *name)
+{
+	struct net_device *dev;
+	struct nlmsghdr *nlh;
+	struct sk_buff *msg;
+	struct genlmsghdr *g;
+	int idx = 0, wiphy = -1, before = errors;
+
+	rtnl_lock();
+	dev = __dev_get_by_name(&init_net, name);
+	if (dev && dev->ieee80211_ptr) {
+		idx = dev->ifindex;
+		wiphy = wiphy_to_rdev(dev->ieee80211_ptr->wiphy)->wiphy_idx;
+	}
+	rtnl_unlock();
+	if (!idx)
+		return -ENODEV;
+
+	mutex_lock(&req_lock);
+	msg = nlmsg_new(NLMSG_DEFAULT_SIZE, GFP_KERNEL);
+	nlh = nlmsg_put(msg, lkpi_nl_portid(ep), ++seq, family, GENL_HDRLEN, NLM_F_REQUEST | NLM_F_ACK);
+	g = nlmsg_data(nlh);
+	memset(g, 0, sizeof(*g));
+	g->cmd = NL80211_CMD_DEL_INTERFACE;
+	nla_put_u32(msg, NL80211_ATTR_IFINDEX, idx);
+	ap_send(msg, nlh);
+
+	msg = nlmsg_new(NLMSG_DEFAULT_SIZE, GFP_KERNEL);
+	nlh = nlmsg_put(msg, lkpi_nl_portid(ep), ++seq, family, GENL_HDRLEN, NLM_F_REQUEST | NLM_F_ACK);
+	g = nlmsg_data(nlh);
+	memset(g, 0, sizeof(*g));
+	g->cmd = NL80211_CMD_NEW_INTERFACE;
+	nla_put_u32(msg, NL80211_ATTR_WIPHY, wiphy);
+	nla_put_string(msg, NL80211_ATTR_IFNAME, name);
+	nla_put_u32(msg, NL80211_ATTR_IFTYPE, NL80211_IFTYPE_STATION);
+	ap_send(msg, nlh);
+	mutex_unlock(&req_lock);
+	flush_work(&rx_work);
+	return errors == before ? 0 : -EIO;
 }
 
 int hwsim_ap_start_5ghz(void)
