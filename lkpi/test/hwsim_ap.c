@@ -332,7 +332,7 @@ static void ap_start(bool five)
 	ap_send(msg, nlh);
 }
 
-/* can wlan1 transmit on @freq yet? */
+/* may wlan1 beacon on channel 36 at 80 MHz yet (all four sub-channels)? */
 static bool ap_can_tx(u32 freq)
 {
 	struct net_device *dev;
@@ -341,10 +341,18 @@ static bool ap_can_tx(u32 freq)
 	rtnl_lock();
 	dev = __dev_get_by_index(&init_net, ifindex);
 	if (dev && dev->ieee80211_ptr) {
-		struct ieee80211_channel *c =
-			ieee80211_get_channel(dev->ieee80211_ptr->wiphy, freq);
+		struct wiphy *wiphy = dev->ieee80211_ptr->wiphy;
+		struct ieee80211_channel *c = ieee80211_get_channel(wiphy, freq);
+		struct cfg80211_chan_def cd;
 
-		ok = c && !(c->flags & (IEEE80211_CHAN_DISABLED | IEEE80211_CHAN_NO_IR));
+		if (c) {
+			cfg80211_chandef_create(&cd, c, NL80211_CHAN_NO_HT);
+			cd.width = NL80211_CHAN_WIDTH_80;
+			cd.center_freq1 = freq + 30;
+			wiphy_lock(wiphy);
+			ok = cfg80211_reg_can_beacon(wiphy, &cd, NL80211_IFTYPE_AP);
+			wiphy_unlock(wiphy);
+		}
 	}
 	rtnl_unlock();
 	return ok;
