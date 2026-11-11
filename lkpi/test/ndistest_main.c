@@ -20,6 +20,7 @@ extern void lkpi_test_dump_leaks(void);
 extern int hwsim_ap_ready, hwsim_ap_assocs;
 extern unsigned char hwsim_ap_addr[6];
 extern int hwsim_ap_start_5ghz(void);
+extern volatile int hwsim_ap_mute, hwsim_ap_auths;
 extern int hwsim_ap_add_key(const unsigned char *sta, unsigned int cipher, const unsigned char *key, int len);
 extern int axw_bind_ifname(struct axw_adapter *a, const char *ifname, unsigned int timeout_ms);
 
@@ -230,6 +231,23 @@ int main(void)
 			CHECK(axw_disconnect(sta) == 0);
 			CHECK(wait_for(&hs.link_events, ev + 2, 2000) && !hs.link);
 		}
+	}
+
+	/* an AP that does not answer: the connect is retried (here on the
+	 * same AP, the only one), three attempts in all, then given up */
+	{
+		int a0, a1;
+
+		hwsim_ap_mute = 1;
+		a0 = hwsim_ap_auths;
+		CHECK(axw_connect(sta, &c) == 0);
+		for (i = 0; i < 150 && hwsim_ap_auths - a0 < 9; i++)
+			usleep(100000);
+		usleep(2000000);	/* nothing more after the third */
+		a1 = hwsim_ap_auths - a0;
+		fprintf(stderr, "ndistest: silent AP: %d authentication frame(s) in 3 attempts\n", a1);
+		CHECK(a1 == 9 && !hs.link);
+		hwsim_ap_mute = 0;
 	}
 
 	axw_unbind(sta);

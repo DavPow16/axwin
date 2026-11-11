@@ -38,6 +38,8 @@
 
 #define AXW_BACKLOG_MAX		256
 #define AXW_LINK_POLL_MS	2000
+#define AXW_BAD_BSS_MS		60000	/* avoid an AP that timed out for this long */
+#define AXW_CONNECT_TRIES	3	/* APs tried per request from Windows */
 
 struct axw_wep {
 	u8 key[16];
@@ -85,6 +87,14 @@ struct axw_adapter {
 	int wep_tx;
 
 	struct axw_config cfg;
+
+	/* APs that did not answer authentication/association (connect_work) */
+	struct {
+		u8 bssid[ETH_ALEN];
+		unsigned long until;
+	} bad[4];
+	u8 conn_cur[ETH_ALEN];		/* AP of the attempt in progress */
+	int conn_tries;
 
 	/* transmit backlog while the stack's queues are stopped */
 	struct sk_buff_head backlog;
@@ -332,31 +342,76 @@ static int axw_bss_score(const struct axw_bss *b)
 }
 
 /* copy of the cached entry for @bssid (or best for @ssid); caller frees */
-static struct axw_bss_list *axw_pick_bss(struct axw_adapter *a, const u8 *ssid, u32 ssid_len,
-					 const u8 *bssid, int *idx)
+static bool axw_bss_usable(const struct axw_bss *b, const struct axw_connect *c);
+
+static bool axw_bss_bad(struct axw_adapter *a, const u8 *bssid)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(a->bad); i++)
+		if (ether_addr_equal(a->bad[i].bssid, bssid) && time_before(jiffies, a->bad[i].until))
+			return true;
+	return false;
+}
+
+static void axw_mark_bad(struct axw_adapter *a, const u8 *bssid)
+{
+	int i, slot = 0;
+
+	for (i = 0; i < ARRAY_SIZE(a->bad); i++) {
+		if (ether_addr_equal(a->bad[i].bssid, bssid)) {
+			slot = i;
+			break;
+		}
+		if (time_before(a->bad[i].until, a->bad[slot].until))
+			slot = i;	/* oldest */
+	}
+	ether_addr_copy(a->bad[slot].bssid, bssid);
+	a->bad[slot].until = jiffies + msecs_to_jiffies(AXW_BAD_BSS_MS);
+}
+
+/*
+ * With @c: only APs whose security fits the request, preferring ones that
+ * have not timed out recently (but taking one of those over nothing).
+ */
+static struct axw_bss_list *axw_pick_bss_for(struct axw_adapter *a, const u8 *ssid, u32 ssid_len,
+					     const u8 *bssid, const struct axw_connect *c, int *idx)
 {
 	struct axw_bss_list *l = axw_bss_get(a);
-	int best = -1;
+	int best = -1, best_bad = -1;
 	u32 i;
 
 	if (!l)
 		return NULL;
 	for (i = 0; i < l->count; i++) {
 		struct axw_bss *b = &l->bss[i];
+		int *slot = &best;
 
 		if (bssid && !ether_addr_equal(b->bssid, bssid))
 			continue;
 		if (ssid_len && (b->ssid_len != ssid_len || memcmp(b->ssid, ssid, ssid_len)))
 			continue;
-		if (best < 0 || axw_bss_score(b) > axw_bss_score(&l->bss[best]))
-			best = i;
+		if (c && !axw_bss_usable(b, c))
+			continue;
+		if (c && axw_bss_bad(a, b->bssid))
+			slot = &best_bad;
+		if (*slot < 0 || axw_bss_score(b) > axw_bss_score(&l->bss[*slot]))
+			*slot = i;
 	}
+	if (best < 0)
+		best = best_bad;
 	if (best < 0) {
 		kfree(l);
 		return NULL;
 	}
 	*idx = best;
 	return l;
+}
+
+static struct axw_bss_list *axw_pick_bss(struct axw_adapter *a, const u8 *ssid, u32 ssid_len,
+					 const u8 *bssid, int *idx)
+{
+	return axw_pick_bss_for(a, ssid, ssid_len, bssid, NULL, idx);
 }
 
 /* ------------------------------------------------------------------ */
@@ -576,6 +631,14 @@ static void axw_event(struct axw_adapter *a, u8 cmd, struct nlattr **tb)
 				tb[NL80211_ATTR_TIMED_OUT] ? " (timed out)" : "");
 			a->resp_status = status;
 			axw_set_link_down(a);
+			/* no answer: try the next AP with this name, if Windows did not pick one */
+			if (tb[NL80211_ATTR_TIMED_OUT] && !is_zero_ether_addr(a->conn_cur) && !a->conn.bssid &&
+			    a->conn_tries && a->conn_tries < AXW_CONNECT_TRIES && !READ_ONCE(a->dying)) {
+				axw_mark_bad(a, a->conn_cur);
+				a->conn_tries++;
+				pr_info("axw: %pM did not answer; trying another AP\n", a->conn_cur);
+				schedule_work(&a->connect_work);
+			}
 			break;
 		}
 		if (tb[NL80211_ATTR_MAC])
@@ -707,6 +770,7 @@ struct axw_sec {
 	bool present;
 	u32 group;
 	bool pw_ccmp, pw_tkip;
+	bool akm_8021x, akm_psk;
 };
 
 static u32 axw_suite(const u8 *p) { return (p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3]; }
@@ -739,6 +803,22 @@ static void axw_parse_sec(const u8 *data, int len, struct axw_sec *s)
 		else if (t == 2)
 			s->pw_tkip = true;
 	}
+	if (i < n)
+		return;
+	if (len < 2) {
+		s->akm_8021x = true;	/* default AKM */
+		return;
+	}
+	n = data[0] | (data[1] << 8);
+	data += 2;
+	len -= 2;
+	for (i = 0; i < n && len >= 4; i++, data += 4, len -= 4) {
+		/* 00-0F-AC (RSN) or 00-50-F2 (WPA): 1 802.1X, 2 PSK */
+		if (data[3] == 1)
+			s->akm_8021x = true;
+		else if (data[3] == 2)
+			s->akm_psk = true;
+	}
 }
 
 static void axw_find_sec(const u8 *ies, int len, struct axw_sec *rsn, struct axw_sec *wpa)
@@ -755,10 +835,34 @@ static void axw_find_sec(const u8 *ies, int len, struct axw_sec *rsn, struct axw
 		axw_parse_sec(e->data + 4, e->datalen - 4, wpa);
 }
 
+/*
+ * Can this AP do what Windows asked for? A dual-band router may list the
+ * same SSID on a band with other security (6 GHz requires WPA3, which
+ * Wireless Zero Configuration cannot do).
+ */
+static bool axw_bss_usable(const struct axw_bss *b, const struct axw_connect *c)
+{
+	bool wpa2 = c->auth == AXW_AUTH_WPA2 || c->auth == AXW_AUTH_WPA2_PSK;
+	bool wpa1 = c->auth == AXW_AUTH_WPA || c->auth == AXW_AUTH_WPA_PSK;
+	bool psk = c->auth == AXW_AUTH_WPA_PSK || c->auth == AXW_AUTH_WPA2_PSK;
+	bool privacy = b->capability & WLAN_CAPABILITY_PRIVACY;
+	struct axw_sec rsn, wpa, *s;
+
+	if (!wpa1 && !wpa2)
+		return privacy == (c->enc != AXW_ENC_NONE);
+	axw_find_sec(b->ies, b->ie_len, &rsn, &wpa);
+	s = wpa2 ? &rsn : &wpa;
+	if (!s->present || !(psk ? s->akm_psk : s->akm_8021x))
+		return false;
+	return c->enc == AXW_ENC_AES ? s->pw_ccmp || s->pw_tkip : s->pw_tkip;
+}
+
 static int axw_put_suites(struct sk_buff *msg, int attr, const u32 *s, int n)
 {
 	return nla_put(msg, attr, n * sizeof(u32), s);
 }
+
+static int axw_disconnect_now(struct axw_adapter *a);
 
 static int axw_connect_now(struct axw_adapter *a, const struct axw_connect *c)
 {
@@ -781,18 +885,24 @@ static int axw_connect_now(struct axw_adapter *a, const struct axw_connect *c)
 	if (c->auth == AXW_AUTH_WPA_NONE)
 		return -EOPNOTSUPP;	/* ad hoc WPA */
 
-	axw_disconnect(a);
+	axw_disconnect_now(a);
 	axw_apply_width(a);	/* again: cheap, and survives anything that reset the flags */
 
-	l = axw_pick_bss(a, c->ssid, c->ssid_len, c->bssid, &idx);
+	l = axw_pick_bss_for(a, c->ssid, c->ssid_len, c->bssid, c, &idx);
 	if (!l) {
 		/* not seen yet (or hidden): look for it specifically */
 		axw_scan(a, c->ssid, c->ssid_len);
 		wait_for_completion_timeout(&a->scan_done, msecs_to_jiffies(8000));
-		l = axw_pick_bss(a, c->ssid, c->ssid_len, c->bssid, &idx);
+		l = axw_pick_bss_for(a, c->ssid, c->ssid_len, c->bssid, c, &idx);
 	}
+	if (!l)	/* nothing fits: try any AP with the name; it will say why not */
+		l = axw_pick_bss(a, c->ssid, c->ssid_len, c->bssid, &idx);
 	if (l)
 		b = &l->bss[idx];
+	if (b)
+		ether_addr_copy(a->conn_cur, b->bssid);
+	else
+		eth_zero_addr(a->conn_cur);
 
 	if (wpa1 || wpa2) {
 		struct axw_sec rsn, wpa, *s;
@@ -896,8 +1006,12 @@ static int axw_connect_now(struct axw_adapter *a, const struct axw_connect *c)
 	}
 	ret = axw_send(a, msg, nlh, NULL, NULL);
 	mutex_unlock(&a->req_lock);
-	pr_info("axw: connecting to \"%s\"%s%pM: %d\n", axw_ssid_str(c->ssid, c->ssid_len, sbuf),
-		b ? " " : " (not seen) ", b ? b->bssid : (const u8 *)"\0\0\0\0\0\0", ret);
+	if (b)
+		pr_info("axw: connecting to \"%s\" %pM (%u MHz, %d dBm): %d\n",
+			axw_ssid_str(c->ssid, c->ssid_len, sbuf), b->bssid, b->freq_mhz, b->signal_dbm, ret);
+	else
+		pr_info("axw: connecting to \"%s\" (not seen): %d\n",
+			axw_ssid_str(c->ssid, c->ssid_len, sbuf), ret);
 	kfree(l);
 	return ret;
 }
@@ -924,6 +1038,7 @@ int axw_connect(struct axw_adapter *a, const struct axw_connect *c)
 	if (c->auth == AXW_AUTH_WPA_NONE)
 		return -EOPNOTSUPP;
 	flush_work(&a->connect_work);
+	a->conn_tries = 1;
 	a->conn = *c;
 	memcpy(a->conn_ssid, c->ssid, c->ssid_len);
 	a->conn.ssid = a->conn_ssid;
@@ -935,7 +1050,14 @@ int axw_connect(struct axw_adapter *a, const struct axw_connect *c)
 	return 0;
 }
 
+/* from Windows: also ends trying other APs */
 int axw_disconnect(struct axw_adapter *a)
+{
+	a->conn_tries = 0;
+	return axw_disconnect_now(a);
+}
+
+static int axw_disconnect_now(struct axw_adapter *a)
 {
 	struct nlmsghdr *nlh;
 	struct sk_buff *msg;

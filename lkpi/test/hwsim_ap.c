@@ -32,6 +32,8 @@
 
 int hwsim_ap_ready;		/* read by the host harness */
 int hwsim_ap_assocs;		/* associations answered */
+int hwsim_ap_mute;		/* set: ignore authentication (an AP out of range) */
+int hwsim_ap_auths;		/* authentication frames received */
 u8 hwsim_ap_addr[ETH_ALEN];
 
 static struct lkpi_nl_endpoint *ep;
@@ -194,8 +196,11 @@ static void ap_rx_work(struct work_struct *w)
 			mutex_lock(&req_lock);
 			if (ieee80211_is_probe_req(m->frame_control))
 				ap_probe(m);
-			else if (ieee80211_is_auth(m->frame_control))
-				ap_auth(m);
+			else if (ieee80211_is_auth(m->frame_control)) {
+				WRITE_ONCE(hwsim_ap_auths, hwsim_ap_auths + 1);
+				if (!READ_ONCE(hwsim_ap_mute))
+					ap_auth(m);
+			}
 			else if (ieee80211_is_assoc_req(m->frame_control))
 				ap_assoc(m, false);
 			else if (ieee80211_is_reassoc_req(m->frame_control))
