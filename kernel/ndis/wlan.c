@@ -84,6 +84,8 @@ struct axw_adapter {
 	struct axw_wep wep[4];
 	int wep_tx;
 
+	struct axw_config cfg;
+
 	/* transmit backlog while the stack's queues are stopped */
 	struct sk_buff_head backlog;
 	struct tasklet_struct tx_tasklet;
@@ -390,6 +392,114 @@ static void axw_rates_from_ies(const u8 *ies, int len, u8 *rates)
 	}
 }
 
+/*
+ * Channel width limit (adapter property). The channels get the same
+ * "no 40/80/160 MHz" flags a regulatory rule would set; mac80211 then
+ * narrows the connection itself and advertises the matching
+ * capabilities, keeping 802.11ax. Set in orig_flags too, so regulatory
+ * updates (the firmware's country code) keep them. 6 GHz channels have
+ * no 40 MHz flag, so there the narrowest limit honoured is 80 MHz.
+ */
+static u32 axw_width_flags(u32 mhz)
+{
+	u32 f = 0;
+
+	if (!mhz)
+		return 0;
+	if (mhz < 320)
+		f |= IEEE80211_CHAN_NO_320MHZ;
+	if (mhz < 160)
+		f |= IEEE80211_CHAN_NO_160MHZ;
+	if (mhz < 80)
+		f |= IEEE80211_CHAN_NO_80MHZ;
+	if (mhz < 40)
+		f |= IEEE80211_CHAN_NO_HT40;
+	return f;
+}
+
+static void axw_apply_width(struct axw_adapter *a)
+{
+	struct wiphy *wiphy;
+	int band, i;
+
+	if (!a->dev || !a->dev->ieee80211_ptr)
+		return;
+	wiphy = a->dev->ieee80211_ptr->wiphy;
+	wiphy_lock(wiphy);
+	for (band = 0; band < NUM_NL80211_BANDS; band++) {
+		struct ieee80211_supported_band *sband = wiphy->bands[band];
+		u32 f;
+
+		if (!sband)
+			continue;
+		if (band == NL80211_BAND_2GHZ)
+			f = axw_width_flags(a->cfg.max_width_2g);
+		else if (band == NL80211_BAND_5GHZ || band == NL80211_BAND_6GHZ)
+			f = axw_width_flags(a->cfg.max_width_5g);
+		else
+			continue;
+		for (i = 0; i < sband->n_channels; i++) {
+			sband->channels[i].flags |= f;
+			sband->channels[i].orig_flags |= f;
+		}
+	}
+	wiphy_unlock(wiphy);
+}
+
+void axw_set_config(struct axw_adapter *a, const struct axw_config *c)
+{
+	a->cfg = *c;
+	if (a->cfg.max_width_2g != 20)
+		a->cfg.max_width_2g = 0;
+	switch (a->cfg.max_width_5g) {
+	case 20: case 40: case 80: case 160:
+		break;
+	default:
+		a->cfg.max_width_5g = 0;
+	}
+	c = &a->cfg;
+	pr_info("axw: channel width limit: 2.4 GHz %s, 5/6 GHz %s\n",
+		c->max_width_2g ? "20 MHz" : "none",
+		c->max_width_5g == 160 ? "160 MHz" : c->max_width_5g == 80 ? "80 MHz" :
+		c->max_width_5g == 40 ? "40 MHz" : c->max_width_5g == 20 ? "20 MHz" : "none");
+}
+
+static u32 axw_chan_width_mhz(u32 w)
+{
+	switch (w) {
+	case NL80211_CHAN_WIDTH_20_NOHT:
+	case NL80211_CHAN_WIDTH_20:	return 20;
+	case NL80211_CHAN_WIDTH_40:	return 40;
+	case NL80211_CHAN_WIDTH_80:	return 80;
+	case NL80211_CHAN_WIDTH_80P80:
+	case NL80211_CHAN_WIDTH_160:	return 160;
+	case NL80211_CHAN_WIDTH_320:	return 320;
+	default:			return 0;
+	}
+}
+
+static void axw_iface_info(struct axw_adapter *a, struct nlattr **tb, void *ctx)
+{
+	if (tb[NL80211_ATTR_CHANNEL_WIDTH])
+		*(u32 *)ctx = axw_chan_width_mhz(nla_get_u32(tb[NL80211_ATTR_CHANNEL_WIDTH]));
+}
+
+static u32 axw_query_width(struct axw_adapter *a)
+{
+	struct nlmsghdr *nlh;
+	struct sk_buff *msg;
+	u32 w = 0;
+
+	mutex_lock(&a->req_lock);
+	msg = axw_msg(a, NL80211_CMD_GET_INTERFACE, 0, &nlh);
+	if (msg) {
+		nla_put_u32(msg, NL80211_ATTR_IFINDEX, a->ifindex);
+		axw_send(a, msg, nlh, axw_iface_info, &w);
+	}
+	mutex_unlock(&a->req_lock);
+	return w;
+}
+
 static void axw_connected(struct axw_adapter *a, struct nlattr **tb)
 {
 	const u8 *bssid = nla_data(tb[NL80211_ATTR_MAC]);
@@ -424,6 +534,7 @@ static void axw_connected(struct axw_adapter *a, struct nlattr **tb)
 		axw_rates_from_ies(b->ies, b->ie_len, link.rates);
 		kfree(l);
 	}
+	link.width_mhz = axw_query_width(a);
 	spin_lock_irqsave(&a->state_lock, flags);
 	a->link = link;
 	oreq = a->req_ies;
@@ -436,8 +547,8 @@ static void axw_connected(struct axw_adapter *a, struct nlattr **tb)
 	spin_unlock_irqrestore(&a->state_lock, flags);
 	kfree(oreq);
 	kfree(oresp);
-	pr_info("axw: connected to %pM (%s) at %u MHz\n", bssid, axw_ssid_str(link.ssid, link.ssid_len, sbuf),
-		link.freq_mhz);
+	pr_info("axw: connected to %pM (%s) at %u MHz, %u MHz wide\n", bssid,
+		axw_ssid_str(link.ssid, link.ssid_len, sbuf), link.freq_mhz, link.width_mhz);
 	a->ops->link(a->host, 1);
 	mod_delayed_work(system_wq, &a->link_work, msecs_to_jiffies(100));
 }
@@ -671,6 +782,7 @@ static int axw_connect_now(struct axw_adapter *a, const struct axw_connect *c)
 		return -EOPNOTSUPP;	/* ad hoc WPA */
 
 	axw_disconnect(a);
+	axw_apply_width(a);	/* again: cheap, and survives anything that reset the flags */
 
 	l = axw_pick_bss(a, c->ssid, c->ssid_len, c->bssid, &idx);
 	if (!l) {
@@ -1267,6 +1379,7 @@ int axw_bind(struct axw_adapter *a, void *pdev, unsigned int timeout_ms)
 		a->up = true;
 	}
 	rtnl_unlock();
+	axw_apply_width(a);
 	pr_info("axw: bound to %s (%pM): %d\n", a->dev ? a->dev->name : "?",
 		a->dev ? a->dev->dev_addr : (const u8 *)"\0\0\0\0\0\0", ret);
 	if (!ret)

@@ -31,6 +31,13 @@ struct axw_adapter *axw_create(void *host, const struct axw_host_ops *ops);
 /* wait for the wireless interface of @pdev (from lkpi_pci_attach) to
  * appear, then bring it up. 0 or -errno. */
 int axw_bind(struct axw_adapter *a, void *pdev, unsigned int timeout_ms);
+
+/* Advanced settings (adapter properties). Set before axw_bind. */
+struct axw_config {
+	axw_u32		max_width_2g;	/* MHz: 20, or 0 for no limit */
+	axw_u32		max_width_5g;	/* 5/6 GHz: 20, 40, 80, 160, or 0 */
+};
+void axw_set_config(struct axw_adapter *a, const struct axw_config *c);
 void axw_unbind(struct axw_adapter *a);
 void axw_destroy(struct axw_adapter *a);
 
@@ -59,6 +66,7 @@ struct axw_link {
 	axw_u16		beacon_interval;
 	axw_u16		capability;
 	axw_u8		rates[16];		/* 802.11 rate bytes (500 kb/s units) */
+	axw_u32		width_mhz;		/* channel width in use, 0 if unknown */
 };
 void axw_get_link(struct axw_adapter *a, struct axw_link *l);
 

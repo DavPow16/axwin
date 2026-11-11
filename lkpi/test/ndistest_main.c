@@ -19,6 +19,7 @@ extern int lkpi_test_live_allocs, lkpi_test_track;
 extern void lkpi_test_dump_leaks(void);
 extern int hwsim_ap_ready, hwsim_ap_assocs;
 extern unsigned char hwsim_ap_addr[6];
+extern int hwsim_ap_start_5ghz(void);
 extern int hwsim_ap_add_key(const unsigned char *sta, unsigned int cipher, const unsigned char *key, int len);
 extern int axw_bind_ifname(struct axw_adapter *a, const char *ifname, unsigned int timeout_ms);
 
@@ -127,6 +128,8 @@ int main(void)
 	static const unsigned char tk_ccmp[16] = {
 		0x10, 0x32, 0x54, 0x76, 0x98, 0xba, 0xdc, 0xfe, 1, 3, 5, 7, 9, 11, 13, 15 };
 
+	if (!getenv("LKPI_FW_DIR"))
+		setenv("LKPI_FW_DIR", NDISTEST_FW_DIR, 0);	/* regulatory.db */
 	before = lkpi_test_live_allocs;
 	lkpi_test_track = 1;
 	if (lkpi_init()) {
@@ -201,6 +204,33 @@ int main(void)
 
 	CHECK(axw_disconnect(sta) == 0);
 	CHECK(wait_for(&hs.link_events, 4, 2000) && !hs.link);
+
+	/* channel width limit (adapter property) against a 5 GHz 80 MHz AP;
+	 * limits only tighten, so loosest first */
+	CHECK(hwsim_ap_start_5ghz() == 0);
+	{
+		static const struct { axw_u32 limit, expect; } wt[] = { { 0, 80 }, { 40, 40 }, { 20, 20 } };
+
+		for (i = 0; i < 3; i++) {
+			struct axw_config cfg = { 0, wt[i].limit };
+			int ev = hs.link_events;
+
+			axw_set_config(sta, &cfg);
+			memset(&c, 0, sizeof(c));
+			c.ssid = (const axw_u8 *)"axtest5";
+			c.ssid_len = 7;
+			c.auth = AXW_AUTH_OPEN;
+			c.enc = AXW_ENC_NONE;
+			CHECK(axw_connect(sta, &c) == 0);
+			CHECK(wait_for(&hs.link_events, ev + 1, 10000) && hs.link);
+			axw_get_link(sta, &link);
+			fprintf(stderr, "ndistest: 5 GHz, limit %u: connected at %u MHz, %u MHz wide\n",
+				wt[i].limit, link.freq_mhz, link.width_mhz);
+			CHECK(link.freq_mhz == 5180 && link.width_mhz == wt[i].expect);
+			CHECK(axw_disconnect(sta) == 0);
+			CHECK(wait_for(&hs.link_events, ev + 2, 2000) && !hs.link);
+		}
+	}
 
 	axw_unbind(sta);
 	axw_unbind(ap);

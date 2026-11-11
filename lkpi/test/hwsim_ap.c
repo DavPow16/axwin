@@ -8,6 +8,10 @@
  * FRAME; associated stations are added with NEW_STATION. Enough for a
  * station to scan, connect and pass data.
  *
+ * hwsim_ap_start_5ghz() moves it to "axtest5" on channel 36, 80 MHz wide
+ * (802.11n/ac elements), after setting the US regulatory domain so 5 GHz
+ * may transmit; needs regulatory.db in LKPI_FW_DIR.
+ *
  * Linked before the modules under test so it runs first in level "o".
  */
 #include <linux/kernel.h>
@@ -17,6 +21,8 @@
 #include <linux/ieee80211.h>
 #include <linux/skbuff.h>
 #include <linux/workqueue.h>
+#include <linux/delay.h>
+#include <net/cfg80211.h>
 #include <net/netlink.h>
 #include <net/genetlink.h>
 #include <uapi/linux/nl80211.h>
@@ -29,7 +35,7 @@ int hwsim_ap_assocs;		/* associations answered */
 u8 hwsim_ap_addr[ETH_ALEN];
 
 static struct lkpi_nl_endpoint *ep;
-static u8 beacon[64];
+static u8 beacon[256];
 static size_t beacon_len;
 static struct sk_buff_head rxq;
 static struct work_struct rx_work;
@@ -37,6 +43,18 @@ static int family, ifindex, errors;
 static u32 seq, ignore_seq;	/* a request whose failure is expected */
 static DEFINE_MUTEX(req_lock);
 static const u8 ap_rates[] = { WLAN_EID_SUPP_RATES, 4, 0x82, 0x84, 0x8b, 0x96 };
+static const u8 ap_rates_ofdm[] = { WLAN_EID_SUPP_RATES, 8, 0x8c, 0x12, 0x98, 0x24, 0xb0, 0x48, 0x60, 0x6c };
+static const u8 wmm_param[] = {
+	WLAN_EID_VENDOR_SPECIFIC, 24, 0x00, 0x50, 0xf2, 2, 1, 1, 0, 0,
+	0x03, 0xa4, 0x00, 0x00,		/* BE */
+	0x27, 0xa4, 0x00, 0x00,		/* BK */
+	0x42, 0x43, 0x5e, 0x00,		/* VI */
+	0x62, 0x32, 0x2f, 0x00,		/* VO */
+};
+static const char *ap_ssid = AP_SSID;
+/* rates, then HT/VHT elements if any: sent in beacons and association responses */
+static u8 ap_ies[128];
+static size_t ap_ies_len;
 
 static void ap_rx(void *ctx, struct sk_buff *skb)
 {
@@ -103,7 +121,7 @@ static void ap_assoc(const struct ieee80211_mgmt *req, bool reassoc)
 		.set = BIT(NL80211_STA_FLAG_AUTHENTICATED) | BIT(NL80211_STA_FLAG_ASSOCIATED) |
 		       BIT(NL80211_STA_FLAG_AUTHORIZED),
 	};
-	u8 buf[64] = {};
+	u8 buf[192] = {};
 	struct ieee80211_mgmt *resp = (void *)buf;
 	size_t len = offsetof(struct ieee80211_mgmt, u.assoc_resp.variable);
 	struct nlmsghdr *nlh;
@@ -120,7 +138,7 @@ static void ap_assoc(const struct ieee80211_mgmt *req, bool reassoc)
 	nla_put_u16(msg, NL80211_ATTR_STA_AID, 1);
 	nla_put_u16(msg, NL80211_ATTR_STA_LISTEN_INTERVAL,
 		    le16_to_cpu(reassoc ? req->u.reassoc_req.listen_interval : req->u.assoc_req.listen_interval));
-	nla_put(msg, NL80211_ATTR_STA_SUPPORTED_RATES, ap_rates[1], ap_rates + 2);
+	nla_put(msg, NL80211_ATTR_STA_SUPPORTED_RATES, ap_ies[1], ap_ies + 2);
 	nla_put(msg, NL80211_ATTR_STA_FLAGS2, sizeof(flags), &flags);
 	ap_send(msg, nlh);
 
@@ -132,8 +150,8 @@ static void ap_assoc(const struct ieee80211_mgmt *req, bool reassoc)
 	resp->u.assoc_resp.capab_info = cpu_to_le16(WLAN_CAPABILITY_ESS);
 	resp->u.assoc_resp.status_code = cpu_to_le16(WLAN_STATUS_SUCCESS);
 	resp->u.assoc_resp.aid = cpu_to_le16(1 | 0xc000);
-	memcpy(buf + len, ap_rates, sizeof(ap_rates));
-	ap_send_frame(resp, len + sizeof(ap_rates));
+	memcpy(buf + len, ap_ies, ap_ies_len);
+	ap_send_frame(resp, len + ap_ies_len);
 	WRITE_ONCE(hwsim_ap_assocs, hwsim_ap_assocs + 1);
 	pr_info("hwsim_ap: associated %pM\n", req->sa);
 }
@@ -221,10 +239,144 @@ int hwsim_ap_add_key(const u8 *sta, u32 cipher, const u8 *key, int key_len)
 	return errors == before ? 0 : -EIO;
 }
 
+/* beacon and START_AP: 2.4 GHz channel 1 20 MHz, or 5 GHz channel 36 80 MHz */
+static void ap_start(bool five)
+{
+	u8 head[96], tail[96], *p, *t = tail;
+	struct ieee80211_mgmt *mgmt = (void *)head;
+	struct nlmsghdr *nlh;
+	struct sk_buff *msg;
+
+	p = ap_ies;
+	if (!five) {
+		memcpy(p, ap_rates, sizeof(ap_rates));
+		p += sizeof(ap_rates);
+	} else {
+		struct ieee80211_ht_cap htc = {
+			.cap_info = cpu_to_le16(IEEE80211_HT_CAP_SUP_WIDTH_20_40 |
+						IEEE80211_HT_CAP_SGI_20 | IEEE80211_HT_CAP_SGI_40),
+			.mcs.rx_mask = { 0xff },
+		};
+		struct ieee80211_ht_operation hto = {
+			.primary_chan = 36,
+			.ht_param = IEEE80211_HT_PARAM_CHA_SEC_ABOVE | IEEE80211_HT_PARAM_CHAN_WIDTH_ANY,
+		};
+		struct ieee80211_vht_cap vhtc = {
+			.vht_cap_info = cpu_to_le32(IEEE80211_VHT_CAP_SHORT_GI_80),
+			.supp_mcs.rx_mcs_map = cpu_to_le16(0xfffe),	/* 1 stream, MCS 0-9 */
+			.supp_mcs.tx_mcs_map = cpu_to_le16(0xfffe),
+		};
+		struct ieee80211_vht_operation vhto = {
+			.chan_width = IEEE80211_VHT_CHANWIDTH_80MHZ,
+			.center_freq_seg0_idx = 42,
+			.basic_mcs_set = cpu_to_le16(0xfffc),
+		};
+
+		memcpy(p, ap_rates_ofdm, sizeof(ap_rates_ofdm));
+		p += sizeof(ap_rates_ofdm);
+		*p++ = WLAN_EID_HT_CAPABILITY; *p++ = sizeof(htc);
+		memcpy(p, &htc, sizeof(htc)); p += sizeof(htc);
+		*p++ = WLAN_EID_HT_OPERATION; *p++ = sizeof(hto);
+		memcpy(p, &hto, sizeof(hto)); p += sizeof(hto);
+		*p++ = WLAN_EID_VHT_CAPABILITY; *p++ = sizeof(vhtc);
+		memcpy(p, &vhtc, sizeof(vhtc)); p += sizeof(vhtc);
+		*p++ = WLAN_EID_VHT_OPERATION; *p++ = sizeof(vhto);
+		memcpy(p, &vhto, sizeof(vhto)); p += sizeof(vhto);
+		/* WMM parameters: without QoS mac80211 stays at legacy 20 MHz */
+		memcpy(p, wmm_param, sizeof(wmm_param));
+		p += sizeof(wmm_param);
+	}
+	ap_ies_len = p - ap_ies;
+
+	memset(head, 0, sizeof(head));
+	mgmt->frame_control = cpu_to_le16(IEEE80211_FTYPE_MGMT | IEEE80211_STYPE_BEACON);
+	eth_broadcast_addr(mgmt->da);
+	ether_addr_copy(mgmt->sa, hwsim_ap_addr);
+	ether_addr_copy(mgmt->bssid, hwsim_ap_addr);
+	mgmt->u.beacon.beacon_int = cpu_to_le16(100);
+	mgmt->u.beacon.capab_info = cpu_to_le16(WLAN_CAPABILITY_ESS);
+	p = mgmt->u.beacon.variable;
+	*p++ = WLAN_EID_SSID;
+	*p++ = strlen(ap_ssid);
+	memcpy(p, ap_ssid, strlen(ap_ssid));
+	p += strlen(ap_ssid);
+	memcpy(p, ap_ies, ap_ies[1] + 2);	/* rates */
+	p += ap_ies[1] + 2;
+	*p++ = WLAN_EID_DS_PARAMS;
+	*p++ = 1;
+	*p++ = five ? 36 : 1;
+	memcpy(t, ap_ies + ap_ies[1] + 2, ap_ies_len - ap_ies[1] - 2);	/* HT/VHT */
+	t += ap_ies_len - ap_ies[1] - 2;
+
+	/* probe responses: the whole beacon */
+	memcpy(beacon, head, p - head);
+	memcpy(beacon + (p - head), tail, t - tail);
+	beacon_len = (p - head) + (t - tail);
+
+	msg = ap_msg(NL80211_CMD_START_AP, &nlh);
+	nla_put(msg, NL80211_ATTR_BEACON_HEAD, p - head, head);
+	nla_put(msg, NL80211_ATTR_BEACON_TAIL, t - tail, tail);
+	nla_put_u32(msg, NL80211_ATTR_BEACON_INTERVAL, 100);
+	nla_put_u32(msg, NL80211_ATTR_DTIM_PERIOD, 2);
+	nla_put(msg, NL80211_ATTR_SSID, strlen(ap_ssid), ap_ssid);
+	nla_put_u32(msg, NL80211_ATTR_HIDDEN_SSID, NL80211_HIDDEN_SSID_NOT_IN_USE);
+	nla_put_u32(msg, NL80211_ATTR_AUTH_TYPE, NL80211_AUTHTYPE_OPEN_SYSTEM);
+	nla_put_u32(msg, NL80211_ATTR_WIPHY_FREQ, five ? 5180 : 2412);
+	nla_put_u32(msg, NL80211_ATTR_CHANNEL_WIDTH, five ? NL80211_CHAN_WIDTH_80 : NL80211_CHAN_WIDTH_20_NOHT);
+	nla_put_u32(msg, NL80211_ATTR_CENTER_FREQ1, five ? 5210 : 2412);
+	ap_send(msg, nlh);
+}
+
+/* can wlan1 transmit on @freq yet? */
+static bool ap_can_tx(u32 freq)
+{
+	struct net_device *dev;
+	bool ok = false;
+
+	rtnl_lock();
+	dev = __dev_get_by_index(&init_net, ifindex);
+	if (dev && dev->ieee80211_ptr) {
+		struct ieee80211_channel *c =
+			ieee80211_get_channel(dev->ieee80211_ptr->wiphy, freq);
+
+		ok = c && !(c->flags & (IEEE80211_CHAN_DISABLED | IEEE80211_CHAN_NO_IR));
+	}
+	rtnl_unlock();
+	return ok;
+}
+
+int hwsim_ap_start_5ghz(void)
+{
+	struct nlmsghdr *nlh;
+	struct sk_buff *msg;
+	int before = errors, i;
+
+	mutex_lock(&req_lock);
+	msg = ap_msg(NL80211_CMD_REQ_SET_REG, &nlh);
+	nla_put_string(msg, NL80211_ATTR_REG_ALPHA2, "US");
+	ap_send(msg, nlh);
+	mutex_unlock(&req_lock);
+	for (i = 0; i < 250 && !ap_can_tx(5180); i++)
+		msleep(20);
+	if (!ap_can_tx(5180)) {
+		pr_info("hwsim_ap: 5180 MHz still not usable (regulatory.db in LKPI_FW_DIR?)\n");
+		return -EIO;
+	}
+
+	mutex_lock(&req_lock);
+	msg = ap_msg(NL80211_CMD_STOP_AP, &nlh);
+	ap_send(msg, nlh);
+	ap_ssid = AP_SSID "5";
+	ap_start(true);
+	mutex_unlock(&req_lock);
+	flush_work(&rx_work);
+	pr_info("hwsim_ap: AP \"%s\" on 5180 MHz, 80 MHz wide: %s\n", ap_ssid,
+		errors == before ? "up" : "FAILED");
+	return errors == before ? 0 : -EIO;
+}
+
 static int __init hwsim_ap_init(void)
 {
-	u8 head[64], *p;
-	struct ieee80211_mgmt *mgmt = (void *)head;
 	struct net_device *dev;
 	struct nlmsghdr *nlh;
 	struct sk_buff *msg;
@@ -247,24 +399,6 @@ static int __init hwsim_ap_init(void)
 		return 0;
 	}
 
-	memset(head, 0, sizeof(head));
-	mgmt->frame_control = cpu_to_le16(IEEE80211_FTYPE_MGMT | IEEE80211_STYPE_BEACON);
-	eth_broadcast_addr(mgmt->da);
-	ether_addr_copy(mgmt->sa, hwsim_ap_addr);
-	ether_addr_copy(mgmt->bssid, hwsim_ap_addr);
-	mgmt->u.beacon.beacon_int = cpu_to_le16(100);
-	mgmt->u.beacon.capab_info = cpu_to_le16(WLAN_CAPABILITY_ESS);
-	p = mgmt->u.beacon.variable;
-	*p++ = WLAN_EID_SSID;
-	*p++ = sizeof(AP_SSID) - 1;
-	memcpy(p, AP_SSID, sizeof(AP_SSID) - 1);
-	p += sizeof(AP_SSID) - 1;
-	memcpy(p, ap_rates, sizeof(ap_rates));
-	p += sizeof(ap_rates);
-	*p++ = WLAN_EID_DS_PARAMS;
-	*p++ = 1;
-	*p++ = 1;
-
 	mutex_lock(&req_lock);
 	msg = ap_msg(NL80211_CMD_SET_INTERFACE, &nlh);
 	nla_put_u32(msg, NL80211_ATTR_IFTYPE, NL80211_IFTYPE_AP);
@@ -279,22 +413,8 @@ static int __init hwsim_ap_init(void)
 	ap_register(IEEE80211_STYPE_AUTH);
 	ap_register(IEEE80211_STYPE_ASSOC_REQ);
 	ap_register(IEEE80211_STYPE_REASSOC_REQ);
-	memcpy(beacon, head, p - head);
-	beacon_len = p - head;
 	ap_register(IEEE80211_STYPE_PROBE_REQ);
-
-	msg = ap_msg(NL80211_CMD_START_AP, &nlh);
-	nla_put(msg, NL80211_ATTR_BEACON_HEAD, p - head, head);
-	nla_put(msg, NL80211_ATTR_BEACON_TAIL, 0, "");
-	nla_put_u32(msg, NL80211_ATTR_BEACON_INTERVAL, 100);
-	nla_put_u32(msg, NL80211_ATTR_DTIM_PERIOD, 2);
-	nla_put(msg, NL80211_ATTR_SSID, sizeof(AP_SSID) - 1, AP_SSID);
-	nla_put_u32(msg, NL80211_ATTR_HIDDEN_SSID, NL80211_HIDDEN_SSID_NOT_IN_USE);
-	nla_put_u32(msg, NL80211_ATTR_AUTH_TYPE, NL80211_AUTHTYPE_OPEN_SYSTEM);
-	nla_put_u32(msg, NL80211_ATTR_WIPHY_FREQ, 2412);
-	nla_put_u32(msg, NL80211_ATTR_CHANNEL_WIDTH, NL80211_CHAN_WIDTH_20_NOHT);
-	nla_put_u32(msg, NL80211_ATTR_CENTER_FREQ1, 2412);
-	ap_send(msg, nlh);
+	ap_start(false);
 	mutex_unlock(&req_lock);
 	flush_work(&rx_work);
 

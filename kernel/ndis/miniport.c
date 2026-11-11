@@ -987,6 +987,35 @@ static void axn_free(struct axn_adapter *ad)
 	NdisFreeMemory(ad, sizeof(*ad), 0);
 }
 
+/* an Advanced-tab property (REG_SZ number), or @def if absent */
+static ULONG axn_read_param(NDIS_HANDLE cfg, PWSTR name, ULONG def)
+{
+	PNDIS_CONFIGURATION_PARAMETER p;
+	NDIS_STATUS st;
+	NDIS_STRING s;
+
+	NdisInitUnicodeString(&s, name);
+	NdisReadConfiguration(&st, &p, cfg, &s, NdisParameterInteger);
+	if (st != NDIS_STATUS_SUCCESS || p->ParameterType != NdisParameterInteger)
+		return def;
+	return p->ParameterData.IntegerData;
+}
+
+static void axn_read_config(struct axn_adapter *ad, NDIS_HANDLE wrapper_ctx)
+{
+	struct axw_config cfg = { 0, 0 };
+	NDIS_HANDLE ch;
+	NDIS_STATUS st;
+
+	NdisOpenConfiguration(&st, &ch, wrapper_ctx);
+	if (st == NDIS_STATUS_SUCCESS) {
+		cfg.max_width_2g = axn_read_param(ch, L"ChannelWidth24", 0);
+		cfg.max_width_5g = axn_read_param(ch, L"ChannelWidth5", 0);
+		NdisCloseConfiguration(ch);
+	}
+	axw_set_config(ad->ax, &cfg);
+}
+
 static NDIS_STATUS NTAPI axn_initialize(PNDIS_STATUS open_err, PUINT medium_index,
 					PNDIS_MEDIUM media, UINT media_count,
 					NDIS_HANDLE handle, NDIS_HANDLE wrapper_ctx)
@@ -1104,6 +1133,7 @@ static NDIS_STATUS NTAPI axn_initialize(PNDIS_STATUS open_err, PUINT medium_inde
 		axn_free(ad);
 		return NDIS_STATUS_ADAPTER_NOT_FOUND;
 	}
+	axn_read_config(ad, wrapper_ctx);
 	ret = axw_bind(ad->ax, ad->pdev, AXN_BIND_TIMEOUT_MS);
 	if (ret) {
 		AXN_LOG("wireless interface did not come up: %d\n", ret);

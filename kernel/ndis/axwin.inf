@@ -103,6 +103,20 @@ LoadOrderGroup = NDIS
 HKR, Ndi,            Service,    0, "axwin"
 HKR, Ndi\Interfaces, UpperRange, 0, "ndis5"
 HKR, Ndi\Interfaces, LowerRange, 0, "ethernet"
+; Advanced tab. Changing a value restarts the adapter.
+HKR, Ndi\params\ChannelWidth24,      ParamDesc, 0, %CW24.Desc%
+HKR, Ndi\params\ChannelWidth24,      Type,      0, "enum"
+HKR, Ndi\params\ChannelWidth24,      Default,   0, "0"
+HKR, Ndi\params\ChannelWidth24\enum, "0",       0, %CW.Auto%
+HKR, Ndi\params\ChannelWidth24\enum, "20",      0, %CW.20%
+HKR, Ndi\params\ChannelWidth5,       ParamDesc, 0, %CW5.Desc%
+HKR, Ndi\params\ChannelWidth5,       Type,      0, "enum"
+HKR, Ndi\params\ChannelWidth5,       Default,   0, "0"
+HKR, Ndi\params\ChannelWidth5\enum,  "0",       0, %CW.Auto%
+HKR, Ndi\params\ChannelWidth5\enum,  "160",     0, %CW.160%
+HKR, Ndi\params\ChannelWidth5\enum,  "80",      0, %CW.80%
+HKR, Ndi\params\ChannelWidth5\enum,  "40",      0, %CW.40%
+HKR, Ndi\params\ChannelWidth5\enum,  "20",      0, %CW.20%
 
 [DebugFilter.AddReg]
 ; Vista and later filter kernel debug output; let ours through.
@@ -116,3 +130,10 @@ AX200.Desc = "Intel Wi-Fi 6 AX200 (axwin)"
 7260.Desc  = "Intel Dual Band Wireless-AC 7260 (axwin)"
 Svc.Desc   = "axwin Intel Wi-Fi"
 DiskName   = "axwin"
+CW24.Desc  = "Channel Width for 2.4 GHz"
+CW5.Desc   = "Channel Width for 5 GHz"
+CW.Auto    = "Auto"
+CW.160     = "160 MHz max"
+CW.80      = "80 MHz max"
+CW.40      = "40 MHz max"
+CW.20      = "20 MHz only"
