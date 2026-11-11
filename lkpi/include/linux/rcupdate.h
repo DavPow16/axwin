@@ -27,8 +27,9 @@ void synchronize_rcu_expedited(void);
 #define synchronize_net() synchronize_rcu()
 void call_rcu(struct rcu_head *head, rcu_callback_t func);
 void rcu_barrier(void);
-void lkpi_kfree_rcu(struct rcu_head *head, void *ptr);
-#define kfree_rcu(ptr, rhf) lkpi_kfree_rcu(&(ptr)->rhf, (ptr))
+void lkpi_kfree_rcu(void *ptr, unsigned long rcu_head_offset);
+/* offsetof, not &ptr->rhf: kfree_rcu(NULL, ...) is allowed */
+#define kfree_rcu(ptr, rhf) lkpi_kfree_rcu((ptr), offsetof(typeof(*(ptr)), rhf))
 #define kvfree_rcu(ptr, rhf) kfree_rcu(ptr, rhf)
 void lkpi_kfree_rcu_mightsleep(void *ptr);
 #define kfree_rcu_mightsleep(ptr) lkpi_kfree_rcu_mightsleep(ptr)

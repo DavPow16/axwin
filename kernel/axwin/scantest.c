@@ -22,7 +22,11 @@
 #include <uapi/linux/nl80211.h>
 #include <lkpi/genl.h>
 
-#define SCANTEST_ROUNDS		3
+/* tunables for the host test (lkpi/test/hwsim_main.c) */
+int scantest_rounds = 3;
+int scantest_pause_ms = 5000;
+int scantest_finished;		/* set when the last round is done */
+int scantest_last_nbss = -1;	/* BSS count of the last round */
 #define SCANTEST_TIMEOUT_MS	15000
 
 static struct {
@@ -208,6 +212,7 @@ static int scantest_scan(int ifindex)
 		pr_info("scantest: GET_SCAN failed: %d\n", ret);
 	ret = scantest_wait(0, 0, seq, &nbss);
 	pr_info("scantest: %d BSS(s)\n", nbss);
+	WRITE_ONCE(scantest_last_nbss, nbss);
 	return ret < 0 ? ret : 0;
 }
 
@@ -242,13 +247,14 @@ static void scantest_work(struct work_struct *work)
 	}
 	lkpi_nl_join(st.ep, grp);
 
-	for (i = 0; i < SCANTEST_ROUNDS && !READ_ONCE(st.stop); i++) {
-		pr_info("scantest: scan %d/%d\n", i + 1, SCANTEST_ROUNDS);
+	for (i = 0; i < scantest_rounds && !READ_ONCE(st.stop); i++) {
+		pr_info("scantest: scan %d/%d\n", i + 1, scantest_rounds);
 		scantest_scan(ifindex);
-		if (i + 1 < SCANTEST_ROUNDS)
-			msleep_interruptible(5000);
+		if (i + 1 < scantest_rounds)
+			msleep_interruptible(scantest_pause_ms);
 	}
 	pr_info("scantest: done; %s stays up\n", name);
+	WRITE_ONCE(scantest_finished, 1);
 }
 
 /*

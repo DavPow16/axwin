@@ -17,12 +17,12 @@ struct pernet_operations {
 	int (*init)(struct net *net);
 	void (*exit)(struct net *net);
 	void (*pre_exit)(struct net *net);
+	unsigned int *id;
+	size_t size;
 };
-/* One namespace that lives for the whole driver lifetime. */
-static inline int register_pernet_device(struct pernet_operations *ops)
-{ return ops->init ? ops->init(&init_net) : 0; }
-static inline void unregister_pernet_device(struct pernet_operations *ops)
-{ if (ops->exit) ops->exit(&init_net); }
+/* One namespace that lives for the whole driver lifetime (net.c). */
+int register_pernet_device(struct pernet_operations *ops);
+void unregister_pernet_device(struct pernet_operations *ops);
 #define register_pernet_subsys register_pernet_device
 #define unregister_pernet_subsys unregister_pernet_device
 static inline struct net *get_net(struct net *net) { return net; }

@@ -152,3 +152,35 @@ void faux_device_destroy(struct faux_device *f)
 	device_del(&f->dev);
 	put_device(&f->dev);
 }
+
+static void device_create_release(struct device *dev)
+{
+	kfree(dev);
+}
+
+struct device *device_create(const struct class *cls, struct device *parent, u32 devt,
+			     void *drvdata, const char *fmt, ...)
+{
+	struct device *dev;
+	va_list ap;
+	int err;
+
+	(void)devt;
+	dev = kzalloc(sizeof(*dev), GFP_KERNEL);
+	if (!dev)
+		return ERR_PTR(-ENOMEM);
+	device_initialize(dev);
+	dev->class = cls;
+	dev->parent = parent;
+	dev->release = device_create_release;
+	dev_set_drvdata(dev, drvdata);
+	va_start(ap, fmt);
+	vsnprintf(dev->lkpi_name, sizeof(dev->lkpi_name), fmt, ap);
+	va_end(ap);
+	err = device_add(dev);
+	if (err) {
+		put_device(dev);
+		return ERR_PTR(err);
+	}
+	return dev;
+}

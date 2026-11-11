@@ -26,7 +26,8 @@
 #define CONFIG_IWLMVM 1
 #define CONFIG_IWLDVM 1		/* device tables only; dvm/ op mode not built */
 #define CONFIG_IWLWIFI_DEBUG 1	/* IWL_DEBUG_*; enabled per category via debug_level */
-#define CONFIG_MAC80211_RC_DEFAULT ""	/* iwlwifi brings its own rate control */
+#define CONFIG_MAC80211_RC_MINSTREL 1	/* for drivers without their own (hwsim tests) */
+#define CONFIG_MAC80211_RC_DEFAULT "minstrel_ht"	/* iwlwifi brings its own */
 #define CONFIG_MAC80211_STA_HASH_MAX_SIZE 0
 
 /* crypto library (generic C only) used by mac80211's software paths */

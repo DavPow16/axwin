@@ -456,6 +456,7 @@ void *lkpi_pci_attach(const struct lkpi_os_pci_glue *glue)
 	pdev->dev.dma_mask = &pdev->dma_mask;
 	pdev->dev.coherent_dma_mask = DMA_BIT_MASK(32);
 	pdev->dev.lkpi_os = glue->os_device;
+	pdev->dev.bus = &pci_bus_type;
 	INIT_LIST_HEAD(&pdev->dev.devres_head);
 	spin_lock_init(&pdev->dev.devres_lock);
 	snprintf(pdev->dev.lkpi_name, sizeof(pdev->dev.lkpi_name), "0000:%02x:%02x.%d",
@@ -576,12 +577,18 @@ static int lkpi_queue_reprobe(struct device *dev, bool release_only)
 	return 0;
 }
 
+const struct bus_type pci_bus_type = { .name = "pci" };
+
 int device_reprobe(struct device *dev)
 {
+	if (dev->bus != &pci_bus_type)
+		return -EOPNOTSUPP;
 	return lkpi_queue_reprobe(dev, false);
 }
 
 void device_release_driver(struct device *dev)
 {
+	if (dev->bus != &pci_bus_type)
+		return;		/* non-bus devices (class devices) have no driver */
 	lkpi_queue_reprobe(dev, true);
 }

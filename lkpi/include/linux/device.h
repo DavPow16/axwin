@@ -13,6 +13,7 @@
 #include <linux/cleanup.h>
 #include <linux/atomic.h>
 #include <linux/stringify.h>
+#include <linux/idr.h>
 struct device_driver {
 	const char		*name;
 	const struct dev_pm_ops	*pm;
@@ -98,6 +99,9 @@ int device_register(struct device *dev);
 void device_unregister(struct device *dev);
 int dev_set_name(struct device *dev, const char *fmt, ...) __printf(2, 3);
 int device_rename(struct device *dev, const char *new_name);
+struct device *device_create(const struct class *cls, struct device *parent, u32 devt,
+			     void *drvdata, const char *fmt, ...) __printf(5, 6);
+static inline int device_bind_driver(struct device *dev) { (void)dev; return 0; }
 static inline void device_enable_async_suspend(struct device *dev) { (void)dev; }
 static inline int class_register(const struct class *c) { (void)c; return 0; }
 static inline void class_unregister(const struct class *c) { (void)c; }

@@ -36,6 +36,8 @@ int hrtimer_try_to_cancel(struct hrtimer *timer);
 bool hrtimer_active(const struct hrtimer *timer);
 static inline bool hrtimer_is_queued(struct hrtimer *timer) { return hrtimer_active(timer); }
 static inline ktime_t hrtimer_get_expires(const struct hrtimer *timer) { return timer->expires; }
+static inline void hrtimer_set_expires(struct hrtimer *timer, ktime_t time) { timer->expires = time; }
+static inline void hrtimer_add_expires_ns(struct hrtimer *timer, u64 ns) { timer->expires += ns; }
 u64 hrtimer_forward_now(struct hrtimer *timer, ktime_t interval);
 ktime_t hrtimer_get_remaining(const struct hrtimer *timer);
 static inline ktime_t hrtimer_expires_remaining(const struct hrtimer *timer) { return hrtimer_get_remaining(timer); }

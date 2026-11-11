@@ -14,8 +14,9 @@ struct idr {
 	unsigned int nslots;
 	unsigned int base;
 	unsigned int next;	/* cyclic hint */
+	unsigned int used;	/* entries; storage freed at 0, as the kernel does */
 };
-#define IDR_INIT(name) { NULL, 0, 0, 0 }
+#define IDR_INIT(name) { NULL, 0, 0, 0, 0 }
 #define DEFINE_IDR(name) struct idr name = IDR_INIT(name)
 static inline void idr_init(struct idr *idr) { *idr = (struct idr)IDR_INIT(*idr); }
 static inline void idr_init_base(struct idr *idr, int base) { idr_init(idr); idr->base = base; }

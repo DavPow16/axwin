@@ -8,7 +8,7 @@ SRC=${1:?usage: $0 /path/to/linux-tree}
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 DST=$TOP/upstream
 
-rm -rf "$DST/iwlwifi" "$DST/include" "$DST/net" "$DST/lib"
+rm -rf "$DST/iwlwifi" "$DST/include" "$DST/net" "$DST/lib" "$DST/hwsim"
 rm -rf "$DST/include"
 mkdir -p "$DST/include/linux" "$DST/include/net" "$DST/include/uapi/linux" \
          "$DST/include/vdso"
@@ -22,6 +22,10 @@ find "$DST/iwlwifi/mei" -type f ! -name iwl-mei.h -delete
 mkdir -p "$DST/net"
 cp -r "$SRC/net/wireless" "$SRC/net/mac80211" "$DST/net/"
 rm -rf "$DST/net/wireless/tests" "$DST/net/wireless/certs" "$DST/net/mac80211/tests"
+
+# mac80211_hwsim: software radios for host tests of the whole stack.
+mkdir -p "$DST/hwsim"
+cp "$SRC"/drivers/net/wireless/virtual/mac80211_hwsim* "$DST/hwsim/"
 
 # Library code the stack needs, compiled as-is.
 mkdir -p "$DST/lib"

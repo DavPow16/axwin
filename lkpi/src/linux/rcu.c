@@ -76,13 +76,13 @@ void call_rcu(struct rcu_head *head, rcu_callback_t func)
  * the two cannot be confused (function addresses need not be aligned, so
  * tagging a low bit would not be safe).
  */
-void lkpi_kfree_rcu(struct rcu_head *head, void *ptr)
+void lkpi_kfree_rcu(void *ptr, unsigned long off)
 {
-	unsigned long off;
+	struct rcu_head *head;
 
 	if (!ptr)
 		return;
-	off = (unsigned long)((char *)head - (char *)ptr);
+	head = (struct rcu_head *)((char *)ptr + off);
 	if (WARN_ON_ONCE(off >= LKPI_KFREE_RCU_MAX_OFFSET)) {
 		lkpi_kfree_rcu_mightsleep(ptr);
 		return;

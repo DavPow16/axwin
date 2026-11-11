@@ -41,6 +41,7 @@ static int idr_alloc_from(struct idr *idr, void *ptr, unsigned int from,
 		}
 		if (!idr->slots[i]) {
 			idr->slots[i] = ptr;
+			idr->used++;
 			return id;
 		}
 	}
@@ -84,8 +85,11 @@ void *idr_remove(struct idr *idr, unsigned long id)
 {
 	void *p = idr_find(idr, id);
 
-	if (p)
+	if (p) {
 		idr->slots[id - idr->base] = NULL;
+		if (!--idr->used)
+			idr_destroy(idr);	/* nothing left: drop the storage */
+	}
 	return p;
 }
 
@@ -134,6 +138,7 @@ void idr_destroy(struct idr *idr)
 	kfree(idr->slots);
 	idr->slots = NULL;
 	idr->nslots = 0;
+	idr->used = 0;
 }
 
 #define IDA_PRESENT ((void *)1)

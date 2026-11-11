@@ -7,7 +7,13 @@
 #include <linux/seq_file.h>
 /* debugfs is not available; creation calls return an error pointer. */
 struct dentry;
-struct file_operations;
+#include <linux/fs.h>
+/* attribute files: the getter/setter stay referenced, nothing is created */
+#define DEFINE_DEBUGFS_ATTRIBUTE(__fops, __get, __set, __fmt)			\
+	static int (*const __fops##_get)(void *, u64 *) __maybe_unused = __get;	\
+	static int (*const __fops##_set)(void *, u64) __maybe_unused = __set;	\
+	static const struct file_operations __fops = { .owner = NULL }
+#define DEFINE_SIMPLE_ATTRIBUTE DEFINE_DEBUGFS_ATTRIBUTE
 struct debugfs_blob_wrapper { void *data; unsigned long size; };
 #define DEBUGFS_ERR ((struct dentry *)ERR_PTR(-19))
 static inline struct dentry *debugfs_create_dir(const char *n, struct dentry *p) { (void)n; (void)p; return DEBUGFS_ERR; }

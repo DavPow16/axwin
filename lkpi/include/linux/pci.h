@@ -21,6 +21,7 @@ struct pci_bus {
 	unsigned char	number;
 };
 #define PCI_NUM_RESOURCES 7
+extern const struct bus_type pci_bus_type;
 struct pci_dev {
 	struct device	dev;
 	struct pci_bus	*bus;

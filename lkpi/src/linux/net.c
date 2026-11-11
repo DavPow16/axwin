@@ -35,9 +35,35 @@ void rtnl_lock(void)
 	mutex_lock(&lkpi_rtnl);
 }
 
+/*
+ * Unregistered devices are freed after the rtnl is dropped, as in
+ * netdev_run_todo(): callers keep using a device's private area after
+ * unregister_netdevice() until they unlock (cfg80211 does exactly that).
+ */
+static LIST_HEAD(lkpi_net_todo);	/* rtnl */
+
+static void netdev_run_todo(struct list_head *list)
+{
+	struct net_device *dev, *tmp;
+
+	synchronize_rcu();
+	list_for_each_entry_safe(dev, tmp, list, lkpi_todo) {
+		list_del(&dev->lkpi_todo);
+		if (dev->priv_destructor)
+			dev->priv_destructor(dev);
+		if (dev->needs_free_netdev)
+			free_netdev(dev);
+	}
+}
+
 void rtnl_unlock(void)
 {
+	LIST_HEAD(todo);
+
+	list_splice_init(&lkpi_net_todo, &todo);
 	mutex_unlock(&lkpi_rtnl);
+	if (!list_empty(&todo))
+		netdev_run_todo(&todo);
 }
 
 int rtnl_trylock(void)
@@ -120,6 +146,51 @@ int dev_alloc_name(struct net_device *dev, const char *name)
 		}
 	}
 	return -ENFILE;
+}
+
+/* ---- the one network namespace ---- */
+
+#include <net/netns/generic.h>
+#define LKPI_NET_GEN_MAX 8
+static void *lkpi_net_gen[LKPI_NET_GEN_MAX];
+static unsigned int lkpi_net_gen_ids = 1;	/* 0: no storage */
+
+int register_pernet_device(struct pernet_operations *ops)
+{
+	int ret;
+
+	if (ops->id && ops->size) {
+		if (lkpi_net_gen_ids >= LKPI_NET_GEN_MAX)
+			return -ENOSPC;
+		*ops->id = lkpi_net_gen_ids++;
+		lkpi_net_gen[*ops->id] = kzalloc(ops->size, GFP_KERNEL);
+		if (!lkpi_net_gen[*ops->id])
+			return -ENOMEM;
+	}
+	ret = ops->init ? ops->init(&init_net) : 0;
+	if (ret && ops->id && ops->size) {
+		kfree(lkpi_net_gen[*ops->id]);
+		lkpi_net_gen[*ops->id] = NULL;
+	}
+	return ret;
+}
+
+void unregister_pernet_device(struct pernet_operations *ops)
+{
+	if (ops->pre_exit)
+		ops->pre_exit(&init_net);
+	if (ops->exit)
+		ops->exit(&init_net);
+	if (ops->id && ops->size) {
+		kfree(lkpi_net_gen[*ops->id]);
+		lkpi_net_gen[*ops->id] = NULL;
+	}
+}
+
+void *net_generic(const struct net *net, unsigned int id)
+{
+	(void)net;
+	return id < LKPI_NET_GEN_MAX ? lkpi_net_gen[id] : NULL;
 }
 
 /* ---- registration, notifiers, open/close (after net/core/dev.c) ---- */
@@ -219,10 +290,8 @@ int register_netdev(struct net_device *dev)
 	return r;
 }
 
-void unregister_netdevice_queue(struct net_device *dev, struct list_head *head)
+static void unregister_netdevice_now(struct net_device *dev)
 {
-	(void)head;
-	ASSERT_RTNL();
 	if (dev->flags & IFF_UP)
 		dev_close(dev);
 	if (dev->lkpi_listed) {
@@ -233,18 +302,27 @@ void unregister_netdevice_queue(struct net_device *dev, struct list_head *head)
 	}
 	if (dev->netdev_ops && dev->netdev_ops->ndo_uninit)
 		dev->netdev_ops->ndo_uninit(dev);
-	dev->reg_state = 0;
-	/* readers found the device under RCU; let them finish */
-	synchronize_rcu();
-	if (dev->priv_destructor)
-		dev->priv_destructor(dev);
-	if (dev->needs_free_netdev)
-		free_netdev(dev);
+	dev->reg_state = NETREG_UNREGISTERED;
+	list_add_tail(&dev->lkpi_todo, &lkpi_net_todo);	/* freed at rtnl_unlock() */
+}
+
+void unregister_netdevice_queue(struct net_device *dev, struct list_head *head)
+{
+	ASSERT_RTNL();
+	if (head)
+		list_add_tail(&dev->lkpi_unreg, head);	/* unregister_netdevice_many() */
+	else
+		unregister_netdevice_now(dev);
 }
 
 void unregister_netdevice_many(struct list_head *head)
 {
-	(void)head;
+	struct net_device *dev, *tmp;
+
+	list_for_each_entry_safe(dev, tmp, head, lkpi_unreg) {
+		list_del(&dev->lkpi_unreg);
+		unregister_netdevice_now(dev);
+	}
 }
 
 void unregister_netdev(struct net_device *dev)
@@ -714,4 +792,9 @@ int eth_mac_addr(struct net_device *dev, void *p)
 		return -EADDRNOTAVAIL;
 	eth_hw_addr_set(dev, (const u8 *)addr->sa_data);
 	return 0;
+}
+
+int eth_validate_addr(struct net_device *dev)
+{
+	return is_valid_ether_addr(dev->dev_addr) ? 0 : -EADDRNOTAVAIL;
 }

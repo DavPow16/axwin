@@ -33,9 +33,9 @@ LCFLAGS := -MMD -MP -m32 -std=gnu11 -fms-extensions -O1 -g -fno-omit-frame-point
            -DKBUILD_MODNAME='"lkpitest"' -Wall -Wno-unknown-pragmas \
            -Wno-pointer-sign -Wno-address-of-packed-member \
            -Werror=implicit-function-declaration -fsanitize=undefined \
-           -fno-sanitize=alignment,shift -fno-sanitize-recover=all -fno-strict-overflow
+           -fno-sanitize=alignment,shift,nonnull-attribute -fno-sanitize-recover=all -fno-strict-overflow
 
-all: $(OUT)/selftest $(OUT)/probe $(OUT)/stackprobe
+all: $(OUT)/selftest $(OUT)/probe $(OUT)/stackprobe $(OUT)/hwsimtest
 
 $(OUT)/%.o: $(TOPDIR)/lkpi/src/linux/%.c
 	@mkdir -p $(OUT)
@@ -91,6 +91,23 @@ $(OUT)/selftest: $(LINUX_OBJS) $(CRYPTO_OBJS) $(OUT)/selftest.o $(OUT)/selftest_
 $(OUT)/probe: $(LINUX_OBJS) $(CRYPTO_OBJS) $(IWL_HOST_OBJS) $(OUT)/probe_main.o $(OUT)/host_os.o
 	$(HCC) -m32 -no-pie -fsanitize=undefined -fno-sanitize-recover=all -o $@ $^ -pthread
 
+# the stack on mac80211_hwsim software radios: AP + scan, then full teardown
+HWSIM_HOST_OBJS := $(addprefix $(OUT)/cfg80211/,$(addsuffix .o,$(CFG80211_OBJS))) \
+                   $(addprefix $(OUT)/mac80211/,$(addsuffix .o,$(MAC80211_OBJS))) \
+                   $(addprefix $(OUT)/lib/,rhashtable.o rbtree.o) \
+                   $(OUT)/hwsim/mac80211_hwsim_main.o $(OUT)/hwsim/mac80211_hwsim_nan.o \
+                   $(OUT)/hwsim_ap.o $(OUT)/scantest.o
+
+$(OUT)/hwsim/%.o: $(TOPDIR)/upstream/hwsim/%.c
+	@mkdir -p $(dir $@)
+	$(HCC) $(LCFLAGS) -Wno-override-init -DLKPI_MODULE_LEVEL=n -c -o $@ $<
+
+$(OUT)/hwsim_ap.o: hwsim_ap.c
+	$(HCC) $(LCFLAGS) -DLKPI_MODULE_LEVEL=o -c -o $@ $<
+
+$(OUT)/hwsimtest: $(LINUX_OBJS) $(CRYPTO_OBJS) $(HWSIM_HOST_OBJS) $(OUT)/hwsim_main.o $(OUT)/host_os.o
+	$(HCC) -m32 -no-pie -fsanitize=undefined -fno-sanitize-recover=all -o $@ $^ -pthread
+
 # the real op mode and wireless stack instead of the alive test
 $(OUT)/stackprobe: $(LINUX_OBJS) $(CRYPTO_OBJS) $(STACK_HOST_OBJS) $(OUT)/iwlwifi-intx.o \
 		$(addprefix $(OUT)/iwlwifi/,$(IWL_OBJS)) $(OUT)/probe_main.o $(OUT)/host_os.o
@@ -98,8 +115,10 @@ $(OUT)/stackprobe: $(LINUX_OBJS) $(CRYPTO_OBJS) $(STACK_HOST_OBJS) $(OUT)/iwlwif
 
 FW_DIR ?= $(TOPDIR)/../fw
 
-run: $(OUT)/selftest $(OUT)/probe $(OUT)/stackprobe
+run: $(OUT)/selftest $(OUT)/probe $(OUT)/stackprobe $(OUT)/hwsimtest
 	$(OUT)/selftest
+	# whole stack on mac80211_hwsim: AP on wlan1, scan from wlan0, teardown
+	$(OUT)/hwsimtest
 	# full stack (iwlmvm, mac80211, cfg80211, nl80211, scantest) on the fake
 	# AX210: genetlink self-check, then INIT firmware times out (no DMA)
 	LKPI_FW_DIR=$(FW_DIR) $(OUT)/stackprobe

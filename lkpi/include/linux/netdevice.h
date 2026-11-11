@@ -6,6 +6,7 @@
 #include <linux/init.h>
 #include <linux/socket.h>
 #include <linux/notifier.h>
+#include <linux/rhashtable-types.h>
 #include <linux/in6.h>
 #include <linux/types.h>
 #include <linux/list.h>
@@ -79,6 +80,7 @@ struct net_device_ops {
 	int		(*ndo_change_mtu)(struct net_device *dev, int new_mtu);
 	void		(*ndo_get_stats64)(struct net_device *dev, struct rtnl_link_stats64 *storage);
 	netdev_features_t (*ndo_features_check)(struct sk_buff *skb, struct net_device *dev, netdev_features_t features);
+	int		(*ndo_validate_addr)(struct net_device *dev);
 	int		(*ndo_setup_tc)(struct net_device *dev, enum tc_setup_type type, void *type_data);
 	int		(*ndo_fill_forward_path)(struct net_device_path_ctx *ctx, struct net_device_path *path);
 };
@@ -128,6 +130,8 @@ struct net_device {
 	enum netdev_stat_type	pcpu_stat_type;
 	spinlock_t		lkpi_addr_lock;
 	bool			lkpi_listed;
+	struct list_head	lkpi_unreg;	/* unregister_netdevice_many() */
+	struct list_head	lkpi_todo;	/* freed at rtnl_unlock() */
 	void			(*priv_destructor)(struct net_device *dev);
 	u8			reg_state;
 	struct list_head	napi_list;
@@ -136,6 +140,7 @@ struct net_device {
 	char			priv[] __aligned(NETDEV_ALIGN);
 };
 #define NETREG_REGISTERED 1
+#define NETREG_UNREGISTERED 3
 #define NET_ADDR_PERM		0
 #define NET_ADDR_RANDOM		1
 #define NET_ADDR_STOLEN		2
@@ -240,6 +245,7 @@ static inline void dev_put(struct net_device *dev) { (void)dev; }
 typedef struct {} netdevice_tracker;
 /* all registered net_devices (one namespace); protected by rtnl / RCU */
 extern struct list_head lkpi_netdev_list;
+#define for_each_net_rcu(net) for ((net) = &init_net; (net); (net) = NULL)
 #define for_each_netdev(net, d) list_for_each_entry(d, &lkpi_netdev_list, dev_list)
 #define for_each_netdev_rcu(net, d) list_for_each_entry_rcu(d, &lkpi_netdev_list, dev_list)
 struct net_device *dev_get_by_index(struct net *net, int ifindex);
