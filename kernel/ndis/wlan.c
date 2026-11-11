@@ -185,6 +185,17 @@ static int axw_send(struct axw_adapter *a, struct sk_buff *msg, struct nlmsghdr 
 	return ret;
 }
 
+/* SSID for the log: WZC "parks" the adapter on a random 32-byte SSID */
+static const char *axw_ssid_str(const u8 *ssid, u32 len, char *buf)
+{
+	u32 i;
+
+	for (i = 0; i < len && i < 32; i++)
+		buf[i] = (ssid[i] >= 0x20 && ssid[i] < 0x7f) ? ssid[i] : '?';
+	buf[i] = 0;
+	return buf;
+}
+
 /* ------------------------------------------------------------------ */
 /* scan results                                                        */
 
@@ -377,6 +388,7 @@ static void axw_connected(struct axw_adapter *a, struct nlattr **tb)
 	u8 *req = NULL, *resp = NULL, *oreq, *oresp;
 	u32 req_len = 0, resp_len = 0;
 	unsigned long flags;
+	char sbuf[33];
 	int idx;
 
 	if (tb[NL80211_ATTR_REQ_IE]) {
@@ -414,7 +426,7 @@ static void axw_connected(struct axw_adapter *a, struct nlattr **tb)
 	spin_unlock_irqrestore(&a->state_lock, flags);
 	kfree(oreq);
 	kfree(oresp);
-	pr_info("axw: connected to %pM (%.*s) at %u MHz\n", bssid, link.ssid_len, link.ssid,
+	pr_info("axw: connected to %pM (%s) at %u MHz\n", bssid, axw_ssid_str(link.ssid, link.ssid_len, sbuf),
 		link.freq_mhz);
 	a->ops->link(a->host, 1);
 	mod_delayed_work(system_wq, &a->link_work, msecs_to_jiffies(100));
@@ -637,6 +649,7 @@ static int axw_connect_now(struct axw_adapter *a, const struct axw_connect *c)
 	struct nlmsghdr *nlh;
 	struct sk_buff *msg;
 	u8 ie[32], *p = ie;
+	char sbuf[33];
 	u32 pairwise = 0, group = 0, akm;
 	int idx, ret, i;
 
@@ -663,14 +676,15 @@ static int axw_connect_now(struct axw_adapter *a, const struct axw_connect *c)
 		struct axw_sec rsn, wpa, *s;
 
 		if (!b) {
-			pr_info("axw: %.*s not found; WPA needs the AP's security element\n",
-				c->ssid_len, c->ssid);
+			pr_info("axw: \"%s\" not found; WPA needs the AP's security element\n",
+				axw_ssid_str(c->ssid, c->ssid_len, sbuf));
 			return -ENOENT;
 		}
 		axw_find_sec(b->ies, b->ie_len, &rsn, &wpa);
 		s = wpa2 ? &rsn : &wpa;
 		if (!s->present) {
-			pr_info("axw: %.*s offers no %s\n", c->ssid_len, c->ssid, wpa2 ? "RSN" : "WPA");
+			pr_info("axw: \"%s\" offers no %s\n", axw_ssid_str(c->ssid, c->ssid_len, sbuf),
+				wpa2 ? "RSN" : "WPA");
 			kfree(l);
 			return -EOPNOTSUPP;
 		}
@@ -760,7 +774,7 @@ static int axw_connect_now(struct axw_adapter *a, const struct axw_connect *c)
 	}
 	ret = axw_send(a, msg, nlh, NULL, NULL);
 	mutex_unlock(&a->req_lock);
-	pr_info("axw: connecting to %.*s%s%pM: %d\n", c->ssid_len, c->ssid,
+	pr_info("axw: connecting to \"%s\"%s%pM: %d\n", axw_ssid_str(c->ssid, c->ssid_len, sbuf),
 		b ? " " : " (not seen) ", b ? b->bssid : (const u8 *)"\0\0\0\0\0\0", ret);
 	kfree(l);
 	return ret;
@@ -860,6 +874,12 @@ int axw_add_key(struct axw_adapter *a, const struct axw_key *k)
 			return 0;	/* goes in with the next connect */
 	} else if (!a->up) {
 		return -ENETDOWN;
+	} else if (!connected) {
+		/* WZC "parks" the adapter on a random SSID with a random key;
+		 * there is no association to put it on. Accept and drop it. */
+		pr_info("axw: %s key %u ignored: not associated\n", k->pairwise ? "pairwise" : "group",
+			k->index);
+		return 0;
 	}
 
 	memcpy(data, k->key, k->key_len);
