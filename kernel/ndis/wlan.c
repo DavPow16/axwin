@@ -319,6 +319,16 @@ void axw_bss_put(struct axw_bss_list *l)
 	kfree(l);
 }
 
+/*
+ * Prefer 5/6 GHz when it is usable, as wpa_supplicant does: dual-band
+ * routers often steer clients off 2.4 GHz by deauthenticating them, and
+ * 5 GHz is faster at the same signal.
+ */
+static int axw_bss_score(const struct axw_bss *b)
+{
+	return b->signal_dbm + (b->freq_mhz > 4900 && b->signal_dbm >= -75 ? 15 : 0);
+}
+
 /* copy of the cached entry for @bssid (or best for @ssid); caller frees */
 static struct axw_bss_list *axw_pick_bss(struct axw_adapter *a, const u8 *ssid, u32 ssid_len,
 					 const u8 *bssid, int *idx)
@@ -336,7 +346,7 @@ static struct axw_bss_list *axw_pick_bss(struct axw_adapter *a, const u8 *ssid, 
 			continue;
 		if (ssid_len && (b->ssid_len != ssid_len || memcmp(b->ssid, ssid, ssid_len)))
 			continue;
-		if (best < 0 || b->signal_dbm > l->bss[best].signal_dbm)
+		if (best < 0 || axw_bss_score(b) > axw_bss_score(&l->bss[best]))
 			best = i;
 	}
 	if (best < 0) {
