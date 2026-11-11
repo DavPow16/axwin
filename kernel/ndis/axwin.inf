@@ -168,6 +168,15 @@ HKR, Ndi\params\NetworkAddress, Default,   0, ""
 HKR, Ndi\params\NetworkAddress, LimitText, 0, "12"
 HKR, Ndi\params\NetworkAddress, UpperCase, 0, "1"
 HKR, Ndi\params\NetworkAddress, Optional,  0, "1"
+HKR, Ndi\params\RoamingAggressiveness, ParamDesc, 0, %RA.Desc%
+HKR, Ndi\params\RoamingAggressiveness, Type,      0, "enum"
+HKR, Ndi\params\RoamingAggressiveness, Default,   0, "3"
+HKR, Ndi\params\RoamingAggressiveness\enum, "0", 0, %RA.0%
+HKR, Ndi\params\RoamingAggressiveness\enum, "1", 0, %RA.1%
+HKR, Ndi\params\RoamingAggressiveness\enum, "2", 0, %RA.2%
+HKR, Ndi\params\RoamingAggressiveness\enum, "3", 0, %RA.3%
+HKR, Ndi\params\RoamingAggressiveness\enum, "4", 0, %RA.4%
+HKR, Ndi\params\RoamingAggressiveness\enum, "5", 0, %RA.5%
 HKR, Ndi\params\PciePowerSaving,     ParamDesc, 0, %PPS.Desc%
 HKR, Ndi\params\PciePowerSaving,     Type,      0, "enum"
 HKR, Ndi\params\PciePowerSaving,     Default,   0, "1"
@@ -228,3 +237,10 @@ BT.Desc    = "Bluetooth Coexistence"
 BT.On      = "On"
 BT.Off     = "Off"
 NA.Desc    = "Network Address"
+RA.Desc    = "Roaming Aggressiveness"
+RA.0       = "Off"
+RA.1       = "1. Lowest"
+RA.2       = "2. Medium-low"
+RA.3       = "3. Medium"
+RA.4       = "4. Medium-high"
+RA.5       = "5. Highest"

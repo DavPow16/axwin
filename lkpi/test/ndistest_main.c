@@ -21,6 +21,9 @@ extern int hwsim_ap_ready, hwsim_ap_assocs;
 extern unsigned char hwsim_ap_addr[6];
 extern int hwsim_ap_start_5ghz(void);
 extern int hwsim_sta_recreate(const char *name);
+extern int hwsim_ap_add_second(void);
+extern int hwsim_ap_set_txpower(int which, int dbm);
+extern unsigned char hwsim_ap2_addr[6];
 extern volatile int hwsim_ap_mute, hwsim_ap_auths;
 extern int hwsim_ap_add_key(const unsigned char *sta, unsigned int cipher, const unsigned char *key, int len);
 extern int axw_bind_ifname(struct axw_adapter *a, const char *ifname, unsigned int timeout_ms);
@@ -317,6 +320,49 @@ int main(void)
 		ping_pong(sta, &hs, sta_mac, ap, &ha, ap_mac, "after resume");
 		CHECK(axw_disconnect(sta) == 0);
 		CHECK(wait_for(&hs.link_events, ev + 3, 2000) && !hs.link);
+	}
+
+	/* roaming: a second AP of the network; the first one fades, the
+	 * station moves without Windows seeing the link go down */
+	{
+		struct axw_config cfg = { 0 };
+		int ev, i;
+
+		CHECK(hwsim_ap_add_second() == 0);
+		CHECK(hwsim_ap_set_txpower(0, 20) == 0);	/* about -30 dBm */
+		CHECK(hwsim_ap_set_txpower(1, 0) == 0);		/* about -50 dBm */
+		cfg.roam_trigger_dbm = -40;
+		cfg.roam_delta_db = 8;
+		axw_set_config(sta, &cfg);
+		usleep(500000);
+		axw_scan(sta, NULL, 0);
+		usleep(3000000);
+		ev = hs.link_events;
+		CHECK(axw_connect(sta, &c) == 0);
+		CHECK(wait_for(&hs.link_events, ev + 1, 10000) && hs.link);
+		axw_get_link(sta, &link);
+		CHECK(!memcmp(link.bssid, hwsim_ap_addr, 6));
+		CHECK(hwsim_ap_set_txpower(0, 0) == 0);
+		CHECK(hwsim_ap_set_txpower(1, 20) == 0);
+		for (i = 0; i < 300; i++) {
+			axw_get_link(sta, &link);
+			if (link.connected && !memcmp(link.bssid, hwsim_ap2_addr, 6))
+				break;
+			usleep(100000);
+		}
+		fprintf(stderr, "ndistest: roaming: on %s after %d.%d s, %d link event(s), link %s\n",
+			!memcmp(link.bssid, hwsim_ap2_addr, 6) ? "the second AP" : "THE FIRST AP",
+			i / 10, i % 10, hs.link_events - ev, hs.link ? "up" : "down");
+		CHECK(!memcmp(link.bssid, hwsim_ap2_addr, 6) && hs.link);
+		CHECK(hs.link_events == ev + 2);	/* up, up (roamed): no down */
+		CHECK(axw_disconnect(sta) == 0);
+		CHECK(wait_for(&hs.link_events, ev + 3, 2000) && !hs.link);
+		/* back to one strong AP (the data tests use the first) */
+		CHECK(hwsim_ap_set_txpower(0, 20) == 0);
+		CHECK(hwsim_ap_set_txpower(1, 0) == 0);
+		usleep(500000);
+		axw_scan(sta, NULL, 0);
+		usleep(3000000);
 	}
 
 	/* network address and transmit power: applied when the interface opens */

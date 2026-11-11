@@ -40,6 +40,7 @@
 #define AXW_LINK_POLL_MS	2000
 #define AXW_BAD_BSS_MS		60000	/* avoid an AP that timed out for this long */
 #define AXW_CONNECT_TRIES	3	/* APs tried per request from Windows */
+#define AXW_ROAM_SCAN_MS	30000	/* at most one roaming scan per this */
 
 struct axw_wep {
 	u8 key[16];
@@ -96,6 +97,14 @@ struct axw_adapter {
 		unsigned long until;
 	} bad[4];
 	u8 conn_cur[ETH_ALEN];		/* AP of the attempt in progress */
+
+	/* roaming (connect_work); Windows is not told of the link going down
+	 * in between, and sees the new association as a media connect */
+	unsigned long roam_scan_at;	/* last roaming scan (jiffies) */
+	bool roam_scan;			/* a roaming scan is running */
+	bool roaming;			/* reassociating to roam_to */
+	bool roam_hid_down;		/* link went down during it, not reported */
+	u8 roam_to[ETH_ALEN];
 	int conn_tries;
 
 	/* transmit backlog while the stack's queues are stopped */
@@ -439,7 +448,24 @@ static void axw_set_link_down(struct axw_adapter *a)
 	was = a->link.connected;
 	a->link.connected = 0;
 	spin_unlock_irqrestore(&a->state_lock, flags);
+	if (was && READ_ONCE(a->roaming)) {
+		a->roam_hid_down = true;
+		return;
+	}
 	if (was) {
+		pr_info("axw: disconnected\n");
+		a->ops->link(a->host, 0);
+	}
+}
+
+/* roaming over without a new association: report what Windows missed */
+static void axw_roam_end(struct axw_adapter *a)
+{
+	if (!a->roaming)
+		return;
+	WRITE_ONCE(a->roaming, false);
+	if (a->roam_hid_down) {
+		a->roam_hid_down = false;
 		pr_info("axw: disconnected\n");
 		a->ops->link(a->host, 0);
 	}
@@ -562,6 +588,10 @@ void axw_set_config(struct axw_adapter *a, const struct axw_config *c)
 			bands[c->bands], pref[c->pref_band], phy[c->phy_mode],
 			c->max_width_2g ? "20" : "auto", w5, tp, c->power_save ? "on" : "off");
 	}
+	if (c->roam_trigger_dbm)
+		pr_info("axw: roaming: below %d dBm, to an AP %u dB better\n", c->roam_trigger_dbm, c->roam_delta_db);
+	else
+		pr_info("axw: roaming off\n");
 	if (c->have_mac)
 		pr_info("axw: network address %pM\n", c->mac);
 }
@@ -683,10 +713,90 @@ static void axw_connected(struct axw_adapter *a, struct nlattr **tb)
 	spin_unlock_irqrestore(&a->state_lock, flags);
 	kfree(oreq);
 	kfree(oresp);
+	if (a->roaming)
+		pr_info("axw: roamed\n");
+	WRITE_ONCE(a->roaming, false);
+	a->roam_hid_down = false;
+	/* first roaming scan no sooner than 10 s after connecting */
+	a->roam_scan_at = jiffies - msecs_to_jiffies(AXW_ROAM_SCAN_MS - 10000);
 	pr_info("axw: connected to %pM (%s) at %u MHz, %u MHz wide, tx power %d dBm\n", bssid,
 		axw_ssid_str(link.ssid, link.ssid_len, sbuf), link.freq_mhz, link.width_mhz, link.txpower_dbm);
 	a->ops->link(a->host, 1);
 	mod_delayed_work(system_wq, &a->link_work, msecs_to_jiffies(100));
+}
+
+static bool axw_link_weak(struct axw_adapter *a)
+{
+	unsigned long flags;
+	bool weak;
+
+	spin_lock_irqsave(&a->state_lock, flags);
+	weak = a->cfg.roam_trigger_dbm && a->link.connected && a->link.signal_dbm &&
+	       a->link.signal_dbm < a->cfg.roam_trigger_dbm;
+	spin_unlock_irqrestore(&a->state_lock, flags);
+	return weak;
+}
+
+/*
+ * After a roaming scan: is there an AP of the same network that is enough
+ * better than the current one (signal plus band preference)? Then
+ * reassociate to it (connect_work).
+ */
+static void axw_roam_eval(struct axw_adapter *a)
+{
+	struct axw_bss_list *l;
+	struct axw_link link;
+	struct axw_bss cur = {};
+	unsigned long flags;
+	int best = -1, best_score = 0, cur_score;
+	u32 i;
+
+	spin_lock_irqsave(&a->state_lock, flags);
+	link = a->link;
+	spin_unlock_irqrestore(&a->state_lock, flags);
+	if (!link.connected || a->roaming || a->conn.bssid || !a->cfg.roam_trigger_dbm) {
+		pr_info("axw: roaming scan done, not roaming (%s)\n", !link.connected ? "not connected" :
+			a->roaming ? "already roaming" : a->conn.bssid ? "AP chosen by Windows" : "off");
+		return;
+	}
+	cur.freq_mhz = link.freq_mhz;
+	cur.signal_dbm = link.signal_dbm;
+	cur_score = axw_bss_score(a, &cur);
+	l = axw_bss_get(a);
+	if (!l)
+		return;
+	for (i = 0; i < l->count; i++) {
+		struct axw_bss *b = &l->bss[i];
+		int sc;
+
+		if (b->ssid_len != link.ssid_len || memcmp(b->ssid, link.ssid, link.ssid_len) ||
+		    ether_addr_equal(b->bssid, link.bssid) || axw_bss_bad(a, b->bssid) ||
+		    !axw_bss_usable(b, &a->conn))
+			continue;
+		sc = axw_bss_score(a, b);
+		if (best < 0 || sc > best_score) {
+			best = i;
+			best_score = sc;
+		}
+	}
+	if (best >= 0 && best_score >= cur_score + (int)a->cfg.roam_delta_db) {
+		struct axw_bss *b = &l->bss[best];
+
+		pr_info("axw: roaming from %pM (%u MHz, %d dBm) to %pM (%u MHz, %d dBm)\n",
+			link.bssid, link.freq_mhz, link.signal_dbm, b->bssid, b->freq_mhz, b->signal_dbm);
+		ether_addr_copy(a->roam_to, b->bssid);
+		a->roam_hid_down = false;
+		a->conn_tries = 1;
+		WRITE_ONCE(a->roaming, true);
+		schedule_work(&a->connect_work);
+	} else if (best >= 0) {
+		pr_info("axw: staying on %pM (%d dBm): best other AP %pM at %d dBm\n", link.bssid,
+			link.signal_dbm, l->bss[best].bssid, l->bss[best].signal_dbm);
+	} else {
+		pr_info("axw: staying on %pM (%d dBm): no other AP of the network (%u in range)\n",
+			link.bssid, link.signal_dbm, l->count);
+	}
+	kfree(l);
 }
 
 static void axw_event(struct axw_adapter *a, u8 cmd, struct nlattr **tb)
@@ -700,6 +810,12 @@ static void axw_event(struct axw_adapter *a, u8 cmd, struct nlattr **tb)
 		axw_refresh_scan(a);
 		mutex_unlock(&a->req_lock);
 		complete_all(&a->scan_done);
+		/* a roaming scan, or any scan (Windows scans about every
+		 * minute) while the signal is weak */
+		if (a->roam_scan || axw_link_weak(a)) {
+			a->roam_scan = false;
+			axw_roam_eval(a);
+		}
 		break;
 	case NL80211_CMD_CONNECT:
 	case NL80211_CMD_ROAM: {
@@ -719,6 +835,8 @@ static void axw_event(struct axw_adapter *a, u8 cmd, struct nlattr **tb)
 				a->conn_tries++;
 				pr_info("axw: %pM did not answer; trying another AP\n", a->conn_cur);
 				schedule_work(&a->connect_work);
+			} else {
+				axw_roam_end(a);
 			}
 			break;
 		}
@@ -731,6 +849,9 @@ static void axw_event(struct axw_adapter *a, u8 cmd, struct nlattr **tb)
 			tb[NL80211_ATTR_REASON_CODE] ? nla_get_u16(tb[NL80211_ATTR_REASON_CODE]) : 0,
 			tb[NL80211_ATTR_DISCONNECTED_BY_AP] ? ", by AP" : "");
 		axw_set_link_down(a);
+		/* the AP dropped us while roaming was not under way: done */
+		if (a->roaming && tb[NL80211_ATTR_DISCONNECTED_BY_AP])
+			axw_roam_end(a);
 		break;
 	default:
 		break;
@@ -787,6 +908,9 @@ static void axw_station_info(struct axw_adapter *a, struct nlattr **tb, void *ct
 	spin_unlock_irqrestore(&a->state_lock, flags);
 }
 
+static int axw_scan_freqs(struct axw_adapter *a, const u8 *ssid, u32 ssid_len,
+			  const u32 *freqs, int nfreqs);
+
 static void axw_link_work(struct work_struct *work)
 {
 	struct axw_adapter *a = container_of(to_delayed_work(work), struct axw_adapter, link_work);
@@ -809,6 +933,44 @@ static void axw_link_work(struct work_struct *work)
 		axw_send(a, msg, nlh, axw_station_info, NULL);
 	}
 	mutex_unlock(&a->req_lock);
+
+	/* weak signal: look for a better AP of the network (not when Windows
+	 * chose the AP itself) */
+	if (a->cfg.roam_trigger_dbm && !a->conn.bssid && !a->roaming && !a->roam_scan) {
+		struct axw_link l;
+
+		spin_lock_irqsave(&a->state_lock, flags);
+		l = a->link;
+		spin_unlock_irqrestore(&a->state_lock, flags);
+		if (l.connected && l.signal_dbm && l.signal_dbm < a->cfg.roam_trigger_dbm &&
+		    time_after(jiffies, a->roam_scan_at + msecs_to_jiffies(AXW_ROAM_SCAN_MS))) {
+			struct axw_bss_list *bl = axw_bss_get(a);
+			u32 freqs[16];
+			int n = 0, k;
+			u32 i;
+
+			/* the channels where other APs of the network were seen:
+			 * quick; all channels only when none is known */
+			for (i = 0; bl && i < bl->count && n < ARRAY_SIZE(freqs); i++) {
+				struct axw_bss *b = &bl->bss[i];
+
+				if (b->ssid_len != l.ssid_len || memcmp(b->ssid, l.ssid, l.ssid_len) ||
+				    ether_addr_equal(b->bssid, l.bssid))
+					continue;
+				for (k = 0; k < n && freqs[k] != b->freq_mhz; k++)
+					;
+				if (k == n)
+					freqs[n++] = b->freq_mhz;
+			}
+			kfree(bl);
+			a->roam_scan_at = jiffies;
+			a->roam_scan = true;
+			pr_info("axw: signal %d dBm: looking for a better AP (%d channel(s)%s)\n",
+				l.signal_dbm, n, n ? "" : ", all");
+			if (axw_scan_freqs(a, l.ssid, l.ssid_len, freqs, n))
+				a->roam_scan = false;
+		}
+	}
 	schedule_delayed_work(&a->link_work, msecs_to_jiffies(AXW_LINK_POLL_MS));
 }
 
@@ -816,6 +978,13 @@ static void axw_link_work(struct work_struct *work)
 /* control                                                             */
 
 int axw_scan(struct axw_adapter *a, const u8 *ssid, u32 ssid_len)
+{
+	return axw_scan_freqs(a, ssid, ssid_len, NULL, 0);
+}
+
+/* @freqs: only these channels (MHz), else all */
+static int axw_scan_freqs(struct axw_adapter *a, const u8 *ssid, u32 ssid_len,
+			  const u32 *freqs, int nfreqs)
 {
 	struct nlattr *ssids;
 	struct nlmsghdr *nlh;
@@ -836,6 +1005,14 @@ int axw_scan(struct axw_adapter *a, const u8 *ssid, u32 ssid_len)
 	if (ssid_len && ssid_len <= 32)
 		nla_put(msg, 2, ssid_len, ssid);
 	nla_nest_end(msg, ssids);
+	if (nfreqs) {
+		struct nlattr *fl = nla_nest_start(msg, NL80211_ATTR_SCAN_FREQUENCIES);
+		int i;
+
+		for (i = 0; i < nfreqs; i++)
+			nla_put_u32(msg, i + 1, freqs[i]);
+		nla_nest_end(msg, fl);
+	}
 	reinit_completion(&a->scan_done);
 	ret = axw_send(a, msg, nlh, NULL, NULL);
 	mutex_unlock(&a->req_lock);
@@ -1110,8 +1287,16 @@ static void axw_connect_work(struct work_struct *work)
 {
 	struct axw_adapter *a = container_of(work, struct axw_adapter, connect_work);
 
-	if (!READ_ONCE(a->dying))
+	if (READ_ONCE(a->dying))
+		return;
+	if (READ_ONCE(a->roaming) && a->conn_tries <= 1) {
+		struct axw_connect c = a->conn;
+
+		c.bssid = a->roam_to;
+		axw_connect_now(a, &c);
+	} else {
 		axw_connect_now(a, &a->conn);
+	}
 }
 
 /*
@@ -1128,6 +1313,8 @@ int axw_connect(struct axw_adapter *a, const struct axw_connect *c)
 	if (c->auth == AXW_AUTH_WPA_NONE)
 		return -EOPNOTSUPP;
 	flush_work(&a->connect_work);
+	axw_roam_end(a);
+	a->roam_scan_at = jiffies;
 	a->conn_tries = 1;
 	a->conn = *c;
 	memcpy(a->conn_ssid, c->ssid, c->ssid_len);
@@ -1144,6 +1331,8 @@ int axw_connect(struct axw_adapter *a, const struct axw_connect *c)
 int axw_disconnect(struct axw_adapter *a)
 {
 	a->conn_tries = 0;
+	cancel_work_sync(&a->connect_work);
+	axw_roam_end(a);
 	return axw_disconnect_now(a);
 }
 
@@ -1682,6 +1871,7 @@ int axw_bind_ifname(struct axw_adapter *a, const char *ifname, unsigned int time
 void axw_suspend(struct axw_adapter *a)
 {
 	cancel_work_sync(&a->connect_work);
+	axw_roam_end(a);
 	axw_disconnect_now(a);
 	cancel_delayed_work_sync(&a->link_work);
 	axw_set_link_down(a);

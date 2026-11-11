@@ -230,10 +230,12 @@ static void axn_host_link(void *host, int up)
 	struct axn_adapter *ad = host;
 	KIRQL old;
 
-	InterlockedExchange(&ad->connected, up ? 1 : 0);
-	if (!up)
+	LONG was = InterlockedExchange(&ad->connected, up ? 1 : 0);
+
+	/* connected while connected: roamed to another AP, keys start over */
+	if (!up || was)
 		ad->keys = 0;
-	AXN_LOG("media %s\n", up ? "connected" : "disconnected");
+	AXN_LOG("media %s\n", up ? (was ? "connected (roamed)" : "connected") : "disconnected");
 	/* indicate at DISPATCH_LEVEL, as a DPC-driven miniport would */
 	KeRaiseIrql(DISPATCH_LEVEL, &old);
 	NdisMIndicateStatus(ad->handle, up ? NDIS_STATUS_MEDIA_CONNECT : NDIS_STATUS_MEDIA_DISCONNECT,
@@ -1056,6 +1058,19 @@ static void axn_read_config(struct axn_adapter *ad, NDIS_HANDLE wrapper_ctx)
 		cfg.txpower_dbm = axn_read_param(ch, L"TransmitPower", 0);
 		cfg.power_save = axn_read_param(ch, L"PowerSaving", 0);
 		agg = axn_read_param(ch, L"Aggregation", 0);
+		{
+			/* Roaming Aggressiveness: 0 off .. 5 highest; scan below
+			 * trigger, move for an AP this many dB better */
+			static const struct { LONG trigger; ULONG delta; } ra[] = {
+				{ 0, 0 }, { -80, 15 }, { -75, 12 }, { -70, 10 }, { -65, 8 }, { -60, 6 },
+			};
+			ULONG r = axn_read_param(ch, L"RoamingAggressiveness", 3);
+
+			if (r >= ARRAYSIZE(ra))
+				r = 3;
+			cfg.roam_trigger_dbm = ra[r].trigger;
+			cfg.roam_delta_db = ra[r].delta;
+		}
 		bt_coex = axn_read_param(ch, L"BtCoexistence", 1);
 		ad->no_link_pm = axn_read_param(ch, L"PciePowerSaving", 1) == 0;
 		/* standard "NetworkAddress" (12 hex digits) */

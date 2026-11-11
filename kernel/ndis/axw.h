@@ -44,6 +44,8 @@ struct axw_config {
 	axw_u32		phy_mode;	/* enum axw_phy_mode: highest 802.11 generation */
 	axw_u32		txpower_dbm;	/* transmit power limit, 0: none */
 	axw_u32		power_save;	/* 802.11 power save while connected */
+	axw_s32		roam_trigger_dbm; /* look for a better AP below this signal; 0: never */
+	axw_u32		roam_delta_db;	/* ... and move when one is this much better */
 	axw_u32		have_mac;	/* "Network Address": use mac instead of the card's */
 	axw_u8		mac[6];
 };

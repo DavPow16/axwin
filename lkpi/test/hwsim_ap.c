@@ -27,6 +27,7 @@
 #include <net/netlink.h>
 #include <net/genetlink.h>
 #include <uapi/linux/nl80211.h>
+#include "../../upstream/hwsim/mac80211_hwsim.h"
 #include <lkpi/genl.h>
 
 #define AP_SSID "axtest"
@@ -37,12 +38,25 @@ int hwsim_ap_mute;		/* set: ignore authentication (an AP out of range) */
 int hwsim_ap_auths;		/* authentication frames received */
 u8 hwsim_ap_addr[ETH_ALEN];
 
+u8 hwsim_ap2_addr[ETH_ALEN];	/* second AP (hwsim_ap_add_second) */
+
+/* per AP; the request helpers work on cur (set under req_lock) */
+struct ap_bss {
+	int ifindex;
+	u8 addr[ETH_ALEN];
+	u8 beacon[256];
+	size_t beacon_len;
+};
+static struct ap_bss bss[2], *cur = &bss[0];
+#define AP_IFINDEX	(cur->ifindex)
+#define AP_BEACON	(cur->beacon)
+#define AP_BEACON_LEN	(cur->beacon_len)
+#define AP_ADDR		(cur->addr)
+
 static struct lkpi_nl_endpoint *ep;
-static u8 beacon[256];
-static size_t beacon_len;
 static struct sk_buff_head rxq;
 static struct work_struct rx_work;
-static int family, ifindex, errors;
+static int family, errors;
 static u32 seq, ignore_seq;	/* a request whose failure is expected */
 static DEFINE_MUTEX(req_lock);
 static const u8 ap_rates[] = { WLAN_EID_SUPP_RATES, 4, 0x82, 0x84, 0x8b, 0x96 };
@@ -58,6 +72,12 @@ static const char *ap_ssid = AP_SSID;
 /* rates, then HT/VHT elements if any: sent in beacons and association responses */
 static u8 ap_ies[128];
 static size_t ap_ies_len;
+
+static void ap_lock(struct ap_bss *b)
+{
+	mutex_lock(&req_lock);
+	cur = b;
+}
 
 static void ap_rx(void *ctx, struct sk_buff *skb)
 {
@@ -78,7 +98,7 @@ static struct sk_buff *ap_msg(u8 cmd, struct nlmsghdr **nlhp)
 	g->cmd = cmd;
 	g->version = 0;
 	g->reserved = 0;
-	nla_put_u32(skb, NL80211_ATTR_IFINDEX, ifindex);
+	nla_put_u32(skb, NL80211_ATTR_IFINDEX, AP_IFINDEX);
 	return skb;
 }
 
@@ -107,8 +127,8 @@ static void ap_auth(const struct ieee80211_mgmt *req)
 
 	resp->frame_control = cpu_to_le16(IEEE80211_FTYPE_MGMT | IEEE80211_STYPE_AUTH);
 	ether_addr_copy(resp->da, req->sa);
-	ether_addr_copy(resp->sa, hwsim_ap_addr);
-	ether_addr_copy(resp->bssid, hwsim_ap_addr);
+	ether_addr_copy(resp->sa, AP_ADDR);
+	ether_addr_copy(resp->bssid, AP_ADDR);
 	resp->u.auth.auth_alg = cpu_to_le16(WLAN_AUTH_OPEN);
 	resp->u.auth.auth_transaction = cpu_to_le16(2);
 	resp->u.auth.status_code = cpu_to_le16(le16_to_cpu(req->u.auth.auth_alg) == WLAN_AUTH_OPEN ?
@@ -148,8 +168,8 @@ static void ap_assoc(const struct ieee80211_mgmt *req, bool reassoc)
 	resp->frame_control = cpu_to_le16(IEEE80211_FTYPE_MGMT |
 					  (reassoc ? IEEE80211_STYPE_REASSOC_RESP : IEEE80211_STYPE_ASSOC_RESP));
 	ether_addr_copy(resp->da, req->sa);
-	ether_addr_copy(resp->sa, hwsim_ap_addr);
-	ether_addr_copy(resp->bssid, hwsim_ap_addr);
+	ether_addr_copy(resp->sa, AP_ADDR);
+	ether_addr_copy(resp->bssid, AP_ADDR);
 	resp->u.assoc_resp.capab_info = cpu_to_le16(WLAN_CAPABILITY_ESS);
 	resp->u.assoc_resp.status_code = cpu_to_le16(WLAN_STATUS_SUCCESS);
 	resp->u.assoc_resp.aid = cpu_to_le16(1 | 0xc000);
@@ -162,13 +182,13 @@ static void ap_assoc(const struct ieee80211_mgmt *req, bool reassoc)
 /* answer probe requests with the beacon contents (hostapd's job) */
 static void ap_probe(const struct ieee80211_mgmt *req)
 {
-	u8 buf[sizeof(beacon)];
+	u8 buf[sizeof(AP_BEACON)];
 	struct ieee80211_mgmt *resp = (void *)buf;
 
-	memcpy(buf, beacon, beacon_len);
+	memcpy(buf, AP_BEACON, AP_BEACON_LEN);
 	resp->frame_control = cpu_to_le16(IEEE80211_FTYPE_MGMT | IEEE80211_STYPE_PROBE_RESP);
 	ether_addr_copy(resp->da, req->sa);
-	ap_send_frame(resp, beacon_len);
+	ap_send_frame(resp, AP_BEACON_LEN);
 }
 
 static void ap_rx_work(struct work_struct *w)
@@ -183,7 +203,8 @@ static void ap_rx_work(struct work_struct *w)
 		if (nlh->nlmsg_type == NLMSG_ERROR) {
 			struct nlmsgerr *e = nlmsg_data(nlh);
 
-			if (e->error && nlh->nlmsg_seq != ignore_seq) {
+			/* > 0: a result (HWSIM_CMD_NEW_RADIO answers the radio number) */
+			if (e->error < 0 && nlh->nlmsg_seq != ignore_seq) {
 				pr_info("hwsim_ap: request %u failed: %d\n", nlh->nlmsg_seq, e->error);
 				errors++;
 			}
@@ -193,8 +214,9 @@ static void ap_rx_work(struct work_struct *w)
 					  NL_VALIDATE_LIBERAL, NULL) &&
 			   tb[NL80211_ATTR_FRAME] && nla_len(tb[NL80211_ATTR_FRAME]) >= 24) {
 			const struct ieee80211_mgmt *m = nla_data(tb[NL80211_ATTR_FRAME]);
+			int idx = tb[NL80211_ATTR_IFINDEX] ? nla_get_u32(tb[NL80211_ATTR_IFINDEX]) : 0;
 
-			mutex_lock(&req_lock);
+			ap_lock(idx && idx == bss[1].ifindex ? &bss[1] : &bss[0]);
 			if (ieee80211_is_probe_req(m->frame_control))
 				ap_probe(m);
 			else if (ieee80211_is_auth(m->frame_control)) {
@@ -230,7 +252,7 @@ int hwsim_ap_add_key(const u8 *sta, u32 cipher, const u8 *key, int key_len)
 	struct nlattr *k;
 	int before = errors;
 
-	mutex_lock(&req_lock);
+	ap_lock(&bss[0]);
 	msg = ap_msg(NL80211_CMD_NEW_KEY, &nlh);
 	k = nla_nest_start(msg, NL80211_ATTR_KEY);
 	nla_put(msg, NL80211_KEY_DATA, key_len, key);
@@ -297,8 +319,8 @@ static void ap_start(bool five)
 	memset(head, 0, sizeof(head));
 	mgmt->frame_control = cpu_to_le16(IEEE80211_FTYPE_MGMT | IEEE80211_STYPE_BEACON);
 	eth_broadcast_addr(mgmt->da);
-	ether_addr_copy(mgmt->sa, hwsim_ap_addr);
-	ether_addr_copy(mgmt->bssid, hwsim_ap_addr);
+	ether_addr_copy(mgmt->sa, AP_ADDR);
+	ether_addr_copy(mgmt->bssid, AP_ADDR);
 	mgmt->u.beacon.beacon_int = cpu_to_le16(100);
 	mgmt->u.beacon.capab_info = cpu_to_le16(WLAN_CAPABILITY_ESS);
 	p = mgmt->u.beacon.variable;
@@ -315,9 +337,9 @@ static void ap_start(bool five)
 	t += ap_ies_len - ap_ies[1] - 2;
 
 	/* probe responses: the whole beacon */
-	memcpy(beacon, head, p - head);
-	memcpy(beacon + (p - head), tail, t - tail);
-	beacon_len = (p - head) + (t - tail);
+	memcpy(AP_BEACON, head, p - head);
+	memcpy(AP_BEACON + (p - head), tail, t - tail);
+	AP_BEACON_LEN = (p - head) + (t - tail);
 
 	msg = ap_msg(NL80211_CMD_START_AP, &nlh);
 	nla_put(msg, NL80211_ATTR_BEACON_HEAD, p - head, head);
@@ -340,7 +362,7 @@ static bool ap_can_tx(u32 freq)
 	bool ok = false;
 
 	rtnl_lock();
-	dev = __dev_get_by_index(&init_net, ifindex);
+	dev = __dev_get_by_index(&init_net, bss[0].ifindex);
 	if (dev && dev->ieee80211_ptr) {
 		struct wiphy *wiphy = dev->ieee80211_ptr->wiphy;
 		struct ieee80211_channel *c = ieee80211_get_channel(wiphy, freq);
@@ -381,7 +403,7 @@ int hwsim_sta_recreate(const char *name)
 	if (!idx)
 		return -ENODEV;
 
-	mutex_lock(&req_lock);
+	ap_lock(&bss[0]);
 	msg = nlmsg_new(NLMSG_DEFAULT_SIZE, GFP_KERNEL);
 	nlh = nlmsg_put(msg, lkpi_nl_portid(ep), ++seq, family, GENL_HDRLEN, NLM_F_REQUEST | NLM_F_ACK);
 	g = nlmsg_data(nlh);
@@ -410,7 +432,7 @@ int hwsim_ap_start_5ghz(void)
 	struct sk_buff *msg;
 	int before = errors, i;
 
-	mutex_lock(&req_lock);
+	ap_lock(&bss[0]);
 	msg = ap_msg(NL80211_CMD_REQ_SET_REG, &nlh);
 	nla_put_string(msg, NL80211_ATTR_REG_ALPHA2, "US");
 	ap_send(msg, nlh);
@@ -422,7 +444,7 @@ int hwsim_ap_start_5ghz(void)
 		return -EIO;
 	}
 
-	mutex_lock(&req_lock);
+	ap_lock(&bss[0]);
 	msg = ap_msg(NL80211_CMD_STOP_AP, &nlh);
 	ap_send(msg, nlh);
 	ap_ssid = AP_SSID "5";
@@ -430,6 +452,89 @@ int hwsim_ap_start_5ghz(void)
 	mutex_unlock(&req_lock);
 	flush_work(&rx_work);
 	pr_info("hwsim_ap: AP \"%s\" on 5180 MHz, 80 MHz wide: %s\n", ap_ssid,
+		errors == before ? "up" : "FAILED");
+	return errors == before ? 0 : -EIO;
+}
+
+/* transmit power of AP @which (0, 1): hwsim derives the received signal from it */
+int hwsim_ap_set_txpower(int which, int dbm)
+{
+	struct nlmsghdr *nlh;
+	struct sk_buff *msg;
+	int before = errors;
+
+	ap_lock(&bss[which]);
+	msg = ap_msg(NL80211_CMD_SET_WIPHY, &nlh);
+	nla_put_u32(msg, NL80211_ATTR_WIPHY_TX_POWER_SETTING, NL80211_TX_POWER_LIMITED);
+	nla_put_u32(msg, NL80211_ATTR_WIPHY_TX_POWER_LEVEL, dbm * 100);
+	ap_send(msg, nlh);
+	mutex_unlock(&req_lock);
+	flush_work(&rx_work);
+	return errors == before ? 0 : -EIO;
+}
+
+/*
+ * A second AP of the same network ("axtest5", channel 36, 80 MHz) on a new
+ * hwsim radio, for roaming. Call after hwsim_ap_start_5ghz().
+ */
+int hwsim_ap_add_second(void)
+{
+	struct net_device *dev = NULL;
+	struct nlmsghdr *nlh;
+	struct sk_buff *msg;
+	struct genlmsghdr *g;
+	int hfam = lkpi_genl_family_id("MAC80211_HWSIM"), before = errors, i;
+
+	if (hfam < 0)
+		return -ENOENT;
+	ap_lock(&bss[0]);
+	msg = nlmsg_new(NLMSG_DEFAULT_SIZE, GFP_KERNEL);
+	nlh = nlmsg_put(msg, lkpi_nl_portid(ep), ++seq, hfam, GENL_HDRLEN, NLM_F_REQUEST | NLM_F_ACK);
+	g = nlmsg_data(nlh);
+	memset(g, 0, sizeof(*g));
+	g->cmd = HWSIM_CMD_NEW_RADIO;
+	g->version = 2;
+	nla_put_string(msg, HWSIM_ATTR_RADIO_NAME, "phyap2");
+	ap_send(msg, nlh);
+	mutex_unlock(&req_lock);
+	flush_work(&rx_work);
+	for (i = 0; i < 100 && !dev; i++) {
+		struct net_device *d;
+
+		rtnl_lock();
+		for_each_netdev(&init_net, d)
+			if (d->ieee80211_ptr && strcmp(d->name, "wlan0") && strcmp(d->name, "wlan1")) {
+				dev = d;
+				bss[1].ifindex = d->ifindex;
+				ether_addr_copy(bss[1].addr, d->dev_addr);
+				ether_addr_copy(hwsim_ap2_addr, d->dev_addr);
+			}
+		rtnl_unlock();
+		if (!dev)
+			msleep(20);
+	}
+	if (!dev) {
+		pr_info("hwsim_ap: no interface on the new radio\n");
+		return -ENODEV;
+	}
+
+	ap_lock(&bss[1]);
+	msg = ap_msg(NL80211_CMD_SET_INTERFACE, &nlh);
+	nla_put_u32(msg, NL80211_ATTR_IFTYPE, NL80211_IFTYPE_AP);
+	ap_send(msg, nlh);
+	rtnl_lock();
+	dev = __dev_get_by_index(&init_net, bss[1].ifindex);
+	if (dev)
+		dev_open(dev, NULL);
+	rtnl_unlock();
+	ap_register(IEEE80211_STYPE_AUTH);
+	ap_register(IEEE80211_STYPE_ASSOC_REQ);
+	ap_register(IEEE80211_STYPE_REASSOC_REQ);
+	ap_register(IEEE80211_STYPE_PROBE_REQ);
+	ap_start(true);
+	mutex_unlock(&req_lock);
+	flush_work(&rx_work);
+	pr_info("hwsim_ap: second AP \"%s\" (%pM): %s\n", ap_ssid, hwsim_ap2_addr,
 		errors == before ? "up" : "FAILED");
 	return errors == before ? 0 : -EIO;
 }
@@ -449,22 +554,23 @@ static int __init hwsim_ap_init(void)
 	rtnl_lock();
 	dev = __dev_get_by_name(&init_net, "wlan1");
 	if (dev) {
-		ifindex = dev->ifindex;
+		bss[0].ifindex = dev->ifindex;
+		ether_addr_copy(bss[0].addr, dev->dev_addr);
 		ether_addr_copy(hwsim_ap_addr, dev->dev_addr);
 	}
 	rtnl_unlock();
-	if (!ifindex) {
+	if (!bss[0].ifindex) {
 		pr_info("hwsim_ap: no wlan1\n");
 		return 0;
 	}
 
-	mutex_lock(&req_lock);
+	ap_lock(&bss[0]);
 	msg = ap_msg(NL80211_CMD_SET_INTERFACE, &nlh);
 	nla_put_u32(msg, NL80211_ATTR_IFTYPE, NL80211_IFTYPE_AP);
 	ap_send(msg, nlh);
 
 	rtnl_lock();
-	dev = __dev_get_by_index(&init_net, ifindex);
+	dev = __dev_get_by_index(&init_net, bss[0].ifindex);
 	if (dev)
 		dev_open(dev, NULL);
 	rtnl_unlock();
