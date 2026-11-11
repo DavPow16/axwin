@@ -150,6 +150,8 @@ static void axw_ev_rx(void *ctx, struct sk_buff *skb)
 		schedule_work(&a->ev_work);
 }
 
+#define AXW_MSG_NO_IF	0x40000000	/* axw_msg: no interface index (radio-wide) */
+
 static struct sk_buff *axw_msg(struct axw_adapter *a, u8 cmd, int flags, struct nlmsghdr **nlhp)
 {
 	struct sk_buff *skb = nlmsg_new(NLMSG_DEFAULT_SIZE, GFP_KERNEL);
@@ -158,12 +160,12 @@ static struct sk_buff *axw_msg(struct axw_adapter *a, u8 cmd, int flags, struct 
 	if (!skb)
 		return NULL;
 	*nlhp = nlmsg_put(skb, lkpi_nl_portid(a->req_ep), ++a->seq, a->family, GENL_HDRLEN,
-			  NLM_F_REQUEST | NLM_F_ACK | flags);
+			  NLM_F_REQUEST | NLM_F_ACK | (flags & ~AXW_MSG_NO_IF));
 	g = nlmsg_data(*nlhp);
 	g->cmd = cmd;
 	g->version = 0;
 	g->reserved = 0;
-	if (a->ifindex)
+	if (a->ifindex && !(flags & AXW_MSG_NO_IF))
 		nla_put_u32(skb, NL80211_ATTR_IFINDEX, a->ifindex);
 	return skb;
 }
@@ -596,17 +598,32 @@ void axw_set_config(struct axw_adapter *a, const struct axw_config *c)
 		pr_info("axw: network address %pM\n", c->mac);
 }
 
-/* transmit power and power save: per interface, after it is up */
+static void axw_wiphy_idx(struct axw_adapter *a, struct nlattr **tb, void *ctx)
+{
+	if (tb[NL80211_ATTR_WIPHY])
+		*(int *)ctx = nla_get_u32(tb[NL80211_ATTR_WIPHY]);
+}
+
+/*
+ * Transmit power (for the radio: mac80211 keeps a per-interface limit
+ * per link, and links can be set up again from the radio's value) and
+ * power save (per interface). After the interface is up.
+ */
 static void axw_iface_settings(struct axw_adapter *a)
 {
 	struct nlmsghdr *nlh;
 	struct sk_buff *msg;
-	int r1 = -ENOMEM, r2 = -ENOMEM;
+	int r1 = -ENODEV, r2 = -ENOMEM, wiphy = -1;
 
 	mutex_lock(&a->req_lock);
-	msg = axw_msg(a, NL80211_CMD_SET_WIPHY, 0, &nlh);
+	msg = axw_msg(a, NL80211_CMD_GET_INTERFACE, 0, &nlh);
 	if (msg) {
 		nla_put_u32(msg, NL80211_ATTR_IFINDEX, a->ifindex);
+		axw_send(a, msg, nlh, axw_wiphy_idx, &wiphy);
+	}
+	msg = wiphy >= 0 ? axw_msg(a, NL80211_CMD_SET_WIPHY, AXW_MSG_NO_IF, &nlh) : NULL;
+	if (msg) {
+		nla_put_u32(msg, NL80211_ATTR_WIPHY, wiphy);
 		if (a->cfg.txpower_dbm) {
 			nla_put_u32(msg, NL80211_ATTR_WIPHY_TX_POWER_SETTING, NL80211_TX_POWER_LIMITED);
 			nla_put_u32(msg, NL80211_ATTR_WIPHY_TX_POWER_LEVEL, a->cfg.txpower_dbm * 100);
@@ -623,8 +640,9 @@ static void axw_iface_settings(struct axw_adapter *a)
 		r2 = axw_send(a, msg, nlh, NULL, NULL);
 	}
 	mutex_unlock(&a->req_lock);
-	if (r1 || r2)
-		pr_info("axw: tx power setting: %d, power save setting: %d\n", r1, r2);
+	if (r1 || r2 || a->cfg.txpower_dbm)
+		pr_info("axw: phy%d tx power %s: %d, power save %s: %d\n", wiphy,
+			a->cfg.txpower_dbm ? "limit" : "auto", r1, a->cfg.power_save ? "on" : "off", r2);
 }
 
 static u32 axw_chan_width_mhz(u32 w)

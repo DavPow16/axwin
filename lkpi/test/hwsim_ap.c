@@ -473,6 +473,21 @@ int hwsim_ap_set_txpower(int which, int dbm)
 	return errors == before ? 0 : -EIO;
 }
 
+/* take the second AP off the air again */
+int hwsim_ap_stop_second(void)
+{
+	struct nlmsghdr *nlh;
+	struct sk_buff *msg;
+	int before = errors;
+
+	ap_lock(&bss[1]);
+	msg = ap_msg(NL80211_CMD_STOP_AP, &nlh);
+	ap_send(msg, nlh);
+	mutex_unlock(&req_lock);
+	flush_work(&rx_work);
+	return errors == before ? 0 : -EIO;
+}
+
 /*
  * A second AP of the same network ("axtest5", channel 36, 80 MHz) on a new
  * hwsim radio, for roaming. Call after hwsim_ap_start_5ghz().
@@ -600,3 +615,4 @@ static void __exit hwsim_ap_exit(void)
 
 module_init(hwsim_ap_init);
 module_exit(hwsim_ap_exit);
+

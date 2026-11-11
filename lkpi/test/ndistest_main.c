@@ -23,6 +23,7 @@ extern int hwsim_ap_start_5ghz(void);
 extern int hwsim_sta_recreate(const char *name);
 extern int hwsim_ap_add_second(void);
 extern int hwsim_ap_set_txpower(int which, int dbm);
+extern int hwsim_ap_stop_second(void);
 extern unsigned char hwsim_ap2_addr[6];
 extern volatile int hwsim_ap_mute, hwsim_ap_auths;
 extern int hwsim_ap_add_key(const unsigned char *sta, unsigned int cipher, const unsigned char *key, int len);
@@ -357,9 +358,9 @@ int main(void)
 		CHECK(hs.link_events == ev + 2);	/* up, up (roamed): no down */
 		CHECK(axw_disconnect(sta) == 0);
 		CHECK(wait_for(&hs.link_events, ev + 3, 2000) && !hs.link);
-		/* back to one strong AP (the data tests use the first) */
+		/* back to the first AP alone (the data tests use it) */
 		CHECK(hwsim_ap_set_txpower(0, 20) == 0);
-		CHECK(hwsim_ap_set_txpower(1, 0) == 0);
+		CHECK(hwsim_ap_stop_second() == 0);
 		usleep(500000);
 		axw_scan(sta, NULL, 0);
 		usleep(3000000);
