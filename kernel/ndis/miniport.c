@@ -26,12 +26,17 @@ struct axn_adapter {
 	NDIS_HANDLE		handle;		/* MiniportAdapterHandle */
 	PDEVICE_OBJECT		pdo, fdo, next;
 
-	/* interrupt (connected directly; lkpi runs the Linux handlers) */
-	PKINTERRUPT		intobj;
-	ULONG			int_vector;
-	KIRQL			int_irql;
-	KAFFINITY		int_affinity;
-	KINTERRUPT_MODE		int_mode;
+	/*
+	 * Interrupt, through NDIS (NdisMQueryAdapterResources gives raw
+	 * resources, which IoConnectInterrupt cannot take). NDIS writes the
+	 * NDIS_MINIPORT_INTERRUPT; the padding guards against a larger real
+	 * layout than mingw's header describes.
+	 */
+	NDIS_MINIPORT_INTERRUPT	nint;
+	UCHAR			nint_pad[64];
+	BOOLEAN			nint_registered;
+	ULONG			int_vector, int_level;
+	NDIS_INTERRUPT_MODE	int_mode;
 	BOOLEAN			int_shared, have_int;
 	lkpi_os_isr_fn		isr;
 	void			*isr_ctx;
@@ -80,33 +85,42 @@ static int axn_cfg_write(void *ctx, unsigned int off, const void *buf, unsigned 
 	return (int)NdisWritePciSlotInformation(ad->handle, 0, off, (PVOID)buf, len);
 }
 
-static BOOLEAN NTAPI axn_isr(PKINTERRUPT intobj, PVOID ctx)
+/* MiniportISR: lkpi's handler decides whether the interrupt is ours and
+ * schedules its own DPC, so NDIS's HandleInterrupt is not used */
+static VOID NTAPI axn_ndis_isr(PBOOLEAN recognized, PBOOLEAN queue_dpc, NDIS_HANDLE ctx)
 {
 	struct axn_adapter *ad = ctx;
 
-	(void)intobj;
-	return ad->isr && ad->isr(ad->isr_ctx) ? TRUE : FALSE;
+	*queue_dpc = FALSE;
+	*recognized = ad->isr && ad->isr(ad->isr_ctx) ? TRUE : FALSE;
+}
+
+static VOID NTAPI axn_handle_interrupt(NDIS_HANDLE ctx)
+{
+	(void)ctx;
 }
 
 static int axn_irq_connect(void *ctx, lkpi_os_isr_fn isr, void *isr_ctx)
 {
 	struct axn_adapter *ad = ctx;
-	NTSTATUS st;
+	NDIS_STATUS st;
 
 	if (!ad->have_int)
 		return -19;		/* -ENODEV */
-	if (ad->intobj)
+	if (ad->nint_registered)
 		return -16;		/* -EBUSY */
-	ad->isr = isr;
 	ad->isr_ctx = isr_ctx;
-	st = IoConnectInterrupt(&ad->intobj, axn_isr, ad, NULL, ad->int_vector, ad->int_irql,
-				ad->int_irql, ad->int_mode, ad->int_shared, ad->int_affinity, FALSE);
-	if (!NT_SUCCESS(st)) {
-		AXN_LOG("IoConnectInterrupt failed 0x%08lx\n", st);
-		ad->intobj = NULL;
+	ad->isr = isr;
+	NdisZeroMemory(&ad->nint, sizeof(ad->nint));
+	st = NdisMRegisterInterrupt(&ad->nint, ad->handle, ad->int_vector, ad->int_level,
+				    TRUE, ad->int_shared, ad->int_mode);
+	if (st != NDIS_STATUS_SUCCESS) {
+		AXN_LOG("NdisMRegisterInterrupt(vector %lu, level %lu) failed 0x%08lx\n",
+			ad->int_vector, ad->int_level, st);
 		ad->isr = NULL;
 		return -5;		/* -EIO */
 	}
+	ad->nint_registered = TRUE;
 	return 0;
 }
 
@@ -114,9 +128,9 @@ static void axn_irq_disconnect(void *ctx)
 {
 	struct axn_adapter *ad = ctx;
 
-	if (ad->intobj) {
-		IoDisconnectInterrupt(ad->intobj);
-		ad->intobj = NULL;
+	if (ad->nint_registered) {
+		NdisMDeregisterInterrupt(&ad->nint);
+		ad->nint_registered = FALSE;
 	}
 	ad->isr = NULL;
 }
@@ -139,8 +153,8 @@ static void axn_irq_sync(void *ctx, lkpi_os_cb fn, void *arg)
 	struct axn_adapter *ad = ctx;
 	struct axn_sync_arg s = { fn, arg };
 
-	if (ad->intobj)
-		KeSynchronizeExecution(ad->intobj, axn_sync_cb, &s);
+	if (ad->nint_registered)
+		NdisMSynchronizeWithInterrupt(&ad->nint, (PVOID)axn_sync_cb, &s);
 	else
 		fn(arg);
 }
@@ -1040,10 +1054,11 @@ static NDIS_STATUS NTAPI axn_initialize(PNDIS_STATUS open_err, PUINT medium_inde
 		}
 		case CmResourceTypeInterrupt:
 			ad->int_vector = d->u.Interrupt.Vector;
-			ad->int_irql = (KIRQL)d->u.Interrupt.Level;
-			ad->int_affinity = d->u.Interrupt.Affinity;
-			ad->int_mode = (d->Flags & CM_RESOURCE_INTERRUPT_LATCHED) ? Latched : LevelSensitive;
-			ad->int_shared = d->ShareDisposition == CmResourceShareShared;
+			ad->int_level = d->u.Interrupt.Level;
+			ad->int_mode = (d->Flags & CM_RESOURCE_INTERRUPT_LATCHED) ?
+				       NdisInterruptLatched : NdisInterruptLevelSensitive;
+			/* PCI INTx lines are shareable whatever the descriptor says */
+			ad->int_shared = TRUE;
 			ad->have_int = TRUE;
 			glue.irq_vector = d->u.Interrupt.Level ? d->u.Interrupt.Level : 1;
 			break;
@@ -1172,6 +1187,8 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT drv, PUNICODE_STRING reg)
 	ch.MinorNdisVersion = 1;
 	ch.InitializeHandler = axn_initialize;
 	ch.HaltHandler = axn_halt;
+	ch.ISRHandler = axn_ndis_isr;
+	ch.HandleInterruptHandler = axn_handle_interrupt;
 	ch.ResetHandler = axn_reset;
 	ch.CheckForHangHandler = axn_check_for_hang;
 	ch.QueryInformationHandler = axn_query;
