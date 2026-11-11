@@ -13,6 +13,7 @@
 #include "axndis.h"
 #include <lkpi/os.h>
 #include "axw.h"
+#include "iwlparams.h"
 
 #define AXN_TAG			0x6e777861u	/* 'axwn' */
 #define AXN_MAX_FRAME		1514
@@ -1036,18 +1037,37 @@ static ULONG axn_read_param(NDIS_HANDLE cfg, PWSTR name, ULONG def)
 
 static void axn_read_config(struct axn_adapter *ad, NDIS_HANDLE wrapper_ctx)
 {
-	struct axw_config cfg = { 0, 0 };
+	struct axw_config cfg;
+	ULONG agg = 0, bt_coex = 1;
 	NDIS_HANDLE ch;
 	NDIS_STATUS st;
 
+	RtlZeroMemory(&cfg, sizeof(cfg));
 	NdisOpenConfiguration(&st, &ch, wrapper_ctx);
 	if (st == NDIS_STATUS_SUCCESS) {
+		PVOID na;
+		UINT na_len;
+
 		cfg.max_width_2g = axn_read_param(ch, L"ChannelWidth24", 0);
 		cfg.max_width_5g = axn_read_param(ch, L"ChannelWidth5", 0);
+		cfg.bands = axn_read_param(ch, L"WirelessBands", 0);
+		cfg.pref_band = axn_read_param(ch, L"PreferredBand", 0);
+		cfg.phy_mode = axn_read_param(ch, L"WirelessMode", 0);
+		cfg.txpower_dbm = axn_read_param(ch, L"TransmitPower", 0);
+		cfg.power_save = axn_read_param(ch, L"PowerSaving", 0);
+		agg = axn_read_param(ch, L"Aggregation", 0);
+		bt_coex = axn_read_param(ch, L"BtCoexistence", 1);
 		ad->no_link_pm = axn_read_param(ch, L"PciePowerSaving", 1) == 0;
+		/* standard "NetworkAddress" (12 hex digits) */
+		NdisReadNetworkAddress(&st, &na, &na_len, ch);
+		if (st == NDIS_STATUS_SUCCESS && na_len == 6) {
+			RtlCopyMemory(cfg.mac, na, 6);
+			cfg.have_mac = 1;
+		}
 		NdisCloseConfiguration(ch);
 	}
 	axw_set_config(ad->ax, &cfg);
+	axw_iwl_params(agg, bt_coex);
 }
 
 static NDIS_STATUS NTAPI axn_initialize(PNDIS_STATUS open_err, PUINT medium_index,

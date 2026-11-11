@@ -58,3 +58,21 @@ static int __init iwl_intx_init(void)
 	return 0;
 }
 module_init(iwl_intx_init);
+
+/*
+ * Adapter properties that are iwlwifi module parameters (global: the last
+ * adapter initialized sets them). Called before the card is probed.
+ *  agg: 0 A-MPDU aggregation on, 1 transmit aggregation off, 2 all off
+ *  bt_coex: Bluetooth coexistence (7000/8000/9000 series with Bluetooth)
+ */
+void axw_iwl_params(unsigned int agg, unsigned int bt_coex)
+{
+	iwlwifi_mod_params.disable_11n &= ~(IWL_DISABLE_HT_TXAGG | IWL_DISABLE_HT_RXAGG);
+	if (agg >= 1)
+		iwlwifi_mod_params.disable_11n |= IWL_DISABLE_HT_TXAGG;
+	if (agg >= 2)
+		iwlwifi_mod_params.disable_11n |= IWL_DISABLE_HT_RXAGG;
+	iwlwifi_mod_params.bt_coex_active = bt_coex != 0;
+	pr_info("iwlwifi: aggregation %s, Bluetooth coexistence %s\n",
+		agg >= 2 ? "off" : agg ? "receive only" : "on", bt_coex ? "on" : "off");
+}

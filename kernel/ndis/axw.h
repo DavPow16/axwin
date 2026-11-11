@@ -33,9 +33,19 @@ struct axw_adapter *axw_create(void *host, const struct axw_host_ops *ops);
 int axw_bind(struct axw_adapter *a, void *pdev, unsigned int timeout_ms);
 
 /* Advanced settings (adapter properties). Set before axw_bind. */
+enum axw_bands { AXW_BANDS_ALL, AXW_BANDS_2G, AXW_BANDS_5G, AXW_BANDS_NO_6G };
+enum axw_pref_band { AXW_PREF_AUTO, AXW_PREF_2G, AXW_PREF_5G, AXW_PREF_NONE };
+enum axw_phy_mode { AXW_PHY_AUTO, AXW_PHY_AC, AXW_PHY_N, AXW_PHY_LEGACY };
 struct axw_config {
 	axw_u32		max_width_2g;	/* MHz: 20, or 0 for no limit */
 	axw_u32		max_width_5g;	/* 5/6 GHz: 20, 40, 80, 160, or 0 */
+	axw_u32		bands;		/* enum axw_bands */
+	axw_u32		pref_band;	/* enum axw_pref_band */
+	axw_u32		phy_mode;	/* enum axw_phy_mode: highest 802.11 generation */
+	axw_u32		txpower_dbm;	/* transmit power limit, 0: none */
+	axw_u32		power_save;	/* 802.11 power save while connected */
+	axw_u32		have_mac;	/* "Network Address": use mac instead of the card's */
+	axw_u8		mac[6];
 };
 /* (the PCIe link setting, "PciePowerSaving", goes to lkpi_pci_attach) */
 void axw_set_config(struct axw_adapter *a, const struct axw_config *c);
@@ -70,6 +80,7 @@ struct axw_link {
 	axw_u16		capability;
 	axw_u8		rates[16];		/* 802.11 rate bytes (500 kb/s units) */
 	axw_u32		width_mhz;		/* channel width in use, 0 if unknown */
+	axw_s32		txpower_dbm;		/* transmit power in use, 0 if unknown */
 };
 void axw_get_link(struct axw_adapter *a, struct axw_link *l);
 

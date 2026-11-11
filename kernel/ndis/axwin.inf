@@ -117,6 +117,57 @@ HKR, Ndi\params\ChannelWidth5\enum,  "160",     0, %CW.160%
 HKR, Ndi\params\ChannelWidth5\enum,  "80",      0, %CW.80%
 HKR, Ndi\params\ChannelWidth5\enum,  "40",      0, %CW.40%
 HKR, Ndi\params\ChannelWidth5\enum,  "20",      0, %CW.20%
+HKR, Ndi\params\WirelessBands, ParamDesc, 0, %WB.Desc%
+HKR, Ndi\params\WirelessBands, Type,      0, "enum"
+HKR, Ndi\params\WirelessBands, Default,   0, "0"
+HKR, Ndi\params\WirelessBands\enum, "0", 0, %WB.All%
+HKR, Ndi\params\WirelessBands\enum, "3", 0, %WB.No6%
+HKR, Ndi\params\WirelessBands\enum, "1", 0, %WB.2%
+HKR, Ndi\params\WirelessBands\enum, "2", 0, %WB.5%
+HKR, Ndi\params\PreferredBand, ParamDesc, 0, %PB.Desc%
+HKR, Ndi\params\PreferredBand, Type,      0, "enum"
+HKR, Ndi\params\PreferredBand, Default,   0, "0"
+HKR, Ndi\params\PreferredBand\enum, "0", 0, %PB.Auto%
+HKR, Ndi\params\PreferredBand\enum, "2", 0, %PB.5%
+HKR, Ndi\params\PreferredBand\enum, "1", 0, %PB.2%
+HKR, Ndi\params\PreferredBand\enum, "3", 0, %PB.None%
+HKR, Ndi\params\WirelessMode, ParamDesc, 0, %WM.Desc%
+HKR, Ndi\params\WirelessMode, Type,      0, "enum"
+HKR, Ndi\params\WirelessMode, Default,   0, "0"
+HKR, Ndi\params\WirelessMode\enum, "0", 0, %WM.Ax%
+HKR, Ndi\params\WirelessMode\enum, "1", 0, %WM.Ac%
+HKR, Ndi\params\WirelessMode\enum, "2", 0, %WM.N%
+HKR, Ndi\params\WirelessMode\enum, "3", 0, %WM.Legacy%
+HKR, Ndi\params\TransmitPower, ParamDesc, 0, %TP.Desc%
+HKR, Ndi\params\TransmitPower, Type,      0, "enum"
+HKR, Ndi\params\TransmitPower, Default,   0, "0"
+HKR, Ndi\params\TransmitPower\enum, "0", 0, %TP.Max%
+HKR, Ndi\params\TransmitPower\enum, "17", 0, %TP.17%
+HKR, Ndi\params\TransmitPower\enum, "14", 0, %TP.14%
+HKR, Ndi\params\TransmitPower\enum, "11", 0, %TP.11%
+HKR, Ndi\params\TransmitPower\enum, "8", 0, %TP.8%
+HKR, Ndi\params\PowerSaving, ParamDesc, 0, %PS.Desc%
+HKR, Ndi\params\PowerSaving, Type,      0, "enum"
+HKR, Ndi\params\PowerSaving, Default,   0, "0"
+HKR, Ndi\params\PowerSaving\enum, "0", 0, %PS.Off%
+HKR, Ndi\params\PowerSaving\enum, "1", 0, %PS.On%
+HKR, Ndi\params\Aggregation, ParamDesc, 0, %AG.Desc%
+HKR, Ndi\params\Aggregation, Type,      0, "enum"
+HKR, Ndi\params\Aggregation, Default,   0, "0"
+HKR, Ndi\params\Aggregation\enum, "0", 0, %AG.On%
+HKR, Ndi\params\Aggregation\enum, "1", 0, %AG.Rx%
+HKR, Ndi\params\Aggregation\enum, "2", 0, %AG.Off%
+HKR, Ndi\params\BtCoexistence, ParamDesc, 0, %BT.Desc%
+HKR, Ndi\params\BtCoexistence, Type,      0, "enum"
+HKR, Ndi\params\BtCoexistence, Default,   0, "1"
+HKR, Ndi\params\BtCoexistence\enum, "1", 0, %BT.On%
+HKR, Ndi\params\BtCoexistence\enum, "0", 0, %BT.Off%
+HKR, Ndi\params\NetworkAddress, ParamDesc, 0, %NA.Desc%
+HKR, Ndi\params\NetworkAddress, Type,      0, "edit"
+HKR, Ndi\params\NetworkAddress, Default,   0, ""
+HKR, Ndi\params\NetworkAddress, LimitText, 0, "12"
+HKR, Ndi\params\NetworkAddress, UpperCase, 0, "1"
+HKR, Ndi\params\NetworkAddress, Optional,  0, "1"
 HKR, Ndi\params\PciePowerSaving,     ParamDesc, 0, %PPS.Desc%
 HKR, Ndi\params\PciePowerSaving,     Type,      0, "enum"
 HKR, Ndi\params\PciePowerSaving,     Default,   0, "1"
@@ -145,3 +196,35 @@ CW.20      = "20 MHz only"
 PPS.Desc   = "PCIe Link Power Saving"
 PPS.On     = "As set by the BIOS"
 PPS.Off    = "Off"
+WB.Desc    = "Wireless Bands"
+WB.All     = "All"
+WB.No6     = "2.4 GHz and 5 GHz (no 6 GHz)"
+WB.2       = "2.4 GHz only"
+WB.5       = "5 GHz only"
+PB.Desc    = "Preferred Band"
+PB.Auto    = "Auto (5 GHz when the signal is usable)"
+PB.5       = "Prefer 5 GHz"
+PB.2       = "Prefer 2.4 GHz"
+PB.None    = "No preference (strongest signal)"
+WM.Desc    = "Wireless Mode (802.11n/ac/ax)"
+WM.Ax      = "802.11ax (Auto)"
+WM.Ac      = "802.11ac"
+WM.N       = "802.11n"
+WM.Legacy  = "802.11a/b/g only"
+TP.Desc    = "Transmit Power"
+TP.Max     = "Highest"
+TP.17      = "Medium-high (17 dBm)"
+TP.14      = "Medium (14 dBm)"
+TP.11      = "Medium-low (11 dBm)"
+TP.8       = "Lowest (8 dBm)"
+PS.Desc    = "Power Saving (802.11)"
+PS.Off     = "Off (maximum performance)"
+PS.On      = "On"
+AG.Desc    = "Aggregation (A-MPDU)"
+AG.On      = "On"
+AG.Rx      = "Receive only"
+AG.Off     = "Off"
+BT.Desc    = "Bluetooth Coexistence"
+BT.On      = "On"
+BT.Off     = "Off"
+NA.Desc    = "Network Address"

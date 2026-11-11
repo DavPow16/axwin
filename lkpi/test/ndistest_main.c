@@ -223,6 +223,31 @@ int main(void)
 	/* channel width limit (adapter property) against a 5 GHz 80 MHz AP;
 	 * limits only tighten, so loosest first */
 	CHECK(hwsim_ap_start_5ghz() == 0);
+
+	/* wireless mode (802.11 generation) against the 802.11ac 80 MHz AP */
+	{
+		static const struct { axw_u32 mode, expect; } pt[] = { { AXW_PHY_N, 40 }, { AXW_PHY_LEGACY, 20 } };
+
+		for (i = 0; i < 2; i++) {
+			struct axw_config cfg = { 0 };
+			int ev = hs.link_events;
+
+			cfg.phy_mode = pt[i].mode;
+			axw_set_config(sta, &cfg);
+			memset(&c, 0, sizeof(c));
+			c.ssid = (const axw_u8 *)"axtest5";
+			c.ssid_len = 7;
+			c.auth = AXW_AUTH_OPEN;
+			c.enc = AXW_ENC_NONE;
+			CHECK(axw_connect(sta, &c) == 0);
+			CHECK(wait_for(&hs.link_events, ev + 1, 10000) && hs.link);
+			axw_get_link(sta, &link);
+			fprintf(stderr, "ndistest: wireless mode %u: %u MHz wide\n", pt[i].mode, link.width_mhz);
+			CHECK(link.width_mhz == pt[i].expect);
+			CHECK(axw_disconnect(sta) == 0);
+			CHECK(wait_for(&hs.link_events, ev + 2, 2000) && !hs.link);
+		}
+	}
 	{
 		static const struct { axw_u32 limit, expect; } wt[] = { { 0, 80 }, { 40, 40 }, { 20, 20 } };
 
@@ -292,6 +317,40 @@ int main(void)
 		ping_pong(sta, &hs, sta_mac, ap, &ha, ap_mac, "after resume");
 		CHECK(axw_disconnect(sta) == 0);
 		CHECK(wait_for(&hs.link_events, ev + 3, 2000) && !hs.link);
+	}
+
+	/* network address and transmit power: applied when the interface opens */
+	{
+		static const unsigned char na[6] = { 0x02, 0x11, 0x22, 0x33, 0x44, 0x55 };
+		unsigned char cur[6], perm[6];
+		struct axw_config cfg = { 0 };
+		int ev = hs.link_events;
+
+		cfg.max_width_5g = 20;
+		cfg.txpower_dbm = 11;
+		cfg.have_mac = 1;
+		memcpy(cfg.mac, na, 6);
+		axw_set_config(sta, &cfg);
+		CHECK(hwsim_sta_recreate("wlan0") == 0);
+		CHECK(wzc_reconnect(sta, &c));
+		CHECK(wait_for(&hs.link_events, ev + 1, 10000) && hs.link);
+		axw_get_mac(sta, cur, perm);
+		axw_get_link(sta, &link);
+		fprintf(stderr, "ndistest: network address %02x:%02x:%02x:%02x:%02x:%02x, tx power %d dBm\n",
+			cur[0], cur[1], cur[2], cur[3], cur[4], cur[5], link.txpower_dbm);
+		CHECK(!memcmp(cur, na, 6) && link.txpower_dbm == 11);
+		ping_pong(sta, &hs, na, ap, &ha, ap_mac, "new address");
+		CHECK(axw_disconnect(sta) == 0);
+		CHECK(wait_for(&hs.link_events, ev + 2, 2000) && !hs.link);
+
+		/* wireless bands: 2.4 GHz only, the 5 GHz AP is out of reach */
+		cfg.bands = AXW_BANDS_2G;
+		axw_set_config(sta, &cfg);
+		CHECK(axw_connect(sta, &c) == 0);
+		usleep(4000000);
+		fprintf(stderr, "ndistest: 2.4 GHz only: %s\n", hs.link ? "CONNECTED (bad)" : "not connected");
+		CHECK(!hs.link);
+		axw_disconnect(sta);
 	}
 
 	axw_unbind(sta);

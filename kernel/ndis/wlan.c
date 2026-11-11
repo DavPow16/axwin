@@ -338,9 +338,20 @@ void axw_bss_put(struct axw_bss_list *l)
  * routers often steer clients off 2.4 GHz by deauthenticating them, and
  * 5 GHz is faster at the same signal.
  */
-static int axw_bss_score(const struct axw_bss *b)
+static int axw_bss_score(const struct axw_adapter *a, const struct axw_bss *b)
 {
-	return b->signal_dbm + (b->freq_mhz > 4900 && b->signal_dbm >= -75 ? 15 : 0);
+	bool hi = b->freq_mhz > 4900;
+
+	switch (a->cfg.pref_band) {
+	case AXW_PREF_2G:
+		return b->signal_dbm + (!hi && b->signal_dbm >= -75 ? 15 : 0);
+	case AXW_PREF_5G:
+		return b->signal_dbm + (hi && b->signal_dbm >= -82 ? 30 : 0);
+	case AXW_PREF_NONE:
+		return b->signal_dbm;
+	default:
+		return b->signal_dbm + (hi && b->signal_dbm >= -75 ? 15 : 0);
+	}
 }
 
 /* copy of the cached entry for @bssid (or best for @ssid); caller frees */
@@ -397,7 +408,7 @@ static struct axw_bss_list *axw_pick_bss_for(struct axw_adapter *a, const u8 *ss
 			continue;
 		if (c && axw_bss_bad(a, b->bssid))
 			slot = &best_bad;
-		if (*slot < 0 || axw_bss_score(b) > axw_bss_score(&l->bss[*slot]))
+		if (*slot < 0 || axw_bss_score(a, b) > axw_bss_score(a, &l->bss[*slot]))
 			*slot = i;
 	}
 	if (best < 0)
@@ -485,6 +496,7 @@ static void axw_apply_width(struct axw_adapter *a)
 	wiphy_lock(wiphy);
 	for (band = 0; band < NUM_NL80211_BANDS; band++) {
 		struct ieee80211_supported_band *sband = wiphy->bands[band];
+		bool off;
 		u32 f;
 
 		if (!sband)
@@ -495,6 +507,15 @@ static void axw_apply_width(struct axw_adapter *a)
 			f = axw_width_flags(a->cfg.max_width_5g);
 		else
 			continue;
+		/* "Wireless bands": the band's channels are disabled, as if not allowed here */
+		switch (a->cfg.bands) {
+		case AXW_BANDS_2G:	off = band != NL80211_BAND_2GHZ; break;
+		case AXW_BANDS_5G:	off = band != NL80211_BAND_5GHZ; break;
+		case AXW_BANDS_NO_6G:	off = band == NL80211_BAND_6GHZ; break;
+		default:		off = false;
+		}
+		if (off)
+			f |= IEEE80211_CHAN_DISABLED;
 		for (i = 0; i < sband->n_channels; i++) {
 			sband->channels[i].flags |= f;
 			sband->channels[i].orig_flags |= f;
@@ -505,7 +526,12 @@ static void axw_apply_width(struct axw_adapter *a)
 
 void axw_set_config(struct axw_adapter *a, const struct axw_config *c)
 {
+	static const char *const bands[] = { "all", "2.4 GHz only", "5 GHz only", "2.4 and 5 GHz" };
+	static const char *const pref[] = { "5 GHz if usable", "2.4 GHz", "5 GHz", "none" };
+	static const char *const phy[] = { "802.11ax", "802.11ac", "802.11n", "802.11a/b/g" };
+
 	a->cfg = *c;
+	c = &a->cfg;
 	if (a->cfg.max_width_2g != 20)
 		a->cfg.max_width_2g = 0;
 	switch (a->cfg.max_width_5g) {
@@ -514,11 +540,61 @@ void axw_set_config(struct axw_adapter *a, const struct axw_config *c)
 	default:
 		a->cfg.max_width_5g = 0;
 	}
-	c = &a->cfg;
-	pr_info("axw: channel width limit: 2.4 GHz %s, 5/6 GHz %s\n",
-		c->max_width_2g ? "20 MHz" : "none",
-		c->max_width_5g == 160 ? "160 MHz" : c->max_width_5g == 80 ? "80 MHz" :
-		c->max_width_5g == 40 ? "40 MHz" : c->max_width_5g == 20 ? "20 MHz" : "none");
+	if (a->cfg.bands > AXW_BANDS_NO_6G)
+		a->cfg.bands = AXW_BANDS_ALL;
+	if (a->cfg.pref_band > AXW_PREF_NONE)
+		a->cfg.pref_band = AXW_PREF_AUTO;
+	if (a->cfg.phy_mode > AXW_PHY_LEGACY)
+		a->cfg.phy_mode = AXW_PHY_AUTO;
+	if (a->cfg.txpower_dbm > 30)
+		a->cfg.txpower_dbm = 0;
+	a->cfg.power_save = !!a->cfg.power_save;
+	if (a->cfg.have_mac && !is_valid_ether_addr(a->cfg.mac)) {
+		pr_info("axw: network address %pM is not a unicast address; using the card's\n", a->cfg.mac);
+		a->cfg.have_mac = 0;
+	}
+	{
+		char w5[8], tp[12];
+
+		snprintf(w5, sizeof(w5), c->max_width_5g ? "%u" : "auto", c->max_width_5g);
+		snprintf(tp, sizeof(tp), c->txpower_dbm ? "%u dBm" : "highest", c->txpower_dbm);
+		pr_info("axw: settings: bands %s, prefer %s, up to %s, max width 2.4 GHz %s / 5 GHz %s, tx power %s, power save %s\n",
+			bands[c->bands], pref[c->pref_band], phy[c->phy_mode],
+			c->max_width_2g ? "20" : "auto", w5, tp, c->power_save ? "on" : "off");
+	}
+	if (c->have_mac)
+		pr_info("axw: network address %pM\n", c->mac);
+}
+
+/* transmit power and power save: per interface, after it is up */
+static void axw_iface_settings(struct axw_adapter *a)
+{
+	struct nlmsghdr *nlh;
+	struct sk_buff *msg;
+	int r1 = -ENOMEM, r2 = -ENOMEM;
+
+	mutex_lock(&a->req_lock);
+	msg = axw_msg(a, NL80211_CMD_SET_WIPHY, 0, &nlh);
+	if (msg) {
+		nla_put_u32(msg, NL80211_ATTR_IFINDEX, a->ifindex);
+		if (a->cfg.txpower_dbm) {
+			nla_put_u32(msg, NL80211_ATTR_WIPHY_TX_POWER_SETTING, NL80211_TX_POWER_LIMITED);
+			nla_put_u32(msg, NL80211_ATTR_WIPHY_TX_POWER_LEVEL, a->cfg.txpower_dbm * 100);
+		} else {
+			nla_put_u32(msg, NL80211_ATTR_WIPHY_TX_POWER_SETTING, NL80211_TX_POWER_AUTOMATIC);
+		}
+		r1 = axw_send(a, msg, nlh, NULL, NULL);
+	}
+	msg = axw_msg(a, NL80211_CMD_SET_POWER_SAVE, 0, &nlh);
+	if (msg) {
+		nla_put_u32(msg, NL80211_ATTR_IFINDEX, a->ifindex);
+		nla_put_u32(msg, NL80211_ATTR_PS_STATE,
+			    a->cfg.power_save ? NL80211_PS_ENABLED : NL80211_PS_DISABLED);
+		r2 = axw_send(a, msg, nlh, NULL, NULL);
+	}
+	mutex_unlock(&a->req_lock);
+	if (r1 || r2)
+		pr_info("axw: tx power setting: %d, power save setting: %d\n", r1, r2);
 }
 
 static u32 axw_chan_width_mhz(u32 w)
@@ -537,24 +613,27 @@ static u32 axw_chan_width_mhz(u32 w)
 
 static void axw_iface_info(struct axw_adapter *a, struct nlattr **tb, void *ctx)
 {
+	struct axw_link *l = ctx;
+
 	if (tb[NL80211_ATTR_CHANNEL_WIDTH])
-		*(u32 *)ctx = axw_chan_width_mhz(nla_get_u32(tb[NL80211_ATTR_CHANNEL_WIDTH]));
+		l->width_mhz = axw_chan_width_mhz(nla_get_u32(tb[NL80211_ATTR_CHANNEL_WIDTH]));
+	if (tb[NL80211_ATTR_WIPHY_TX_POWER_LEVEL])
+		l->txpower_dbm = (s32)nla_get_u32(tb[NL80211_ATTR_WIPHY_TX_POWER_LEVEL]) / 100;
 }
 
-static u32 axw_query_width(struct axw_adapter *a)
+/* channel width and transmit power in use */
+static void axw_query_iface(struct axw_adapter *a, struct axw_link *l)
 {
 	struct nlmsghdr *nlh;
 	struct sk_buff *msg;
-	u32 w = 0;
 
 	mutex_lock(&a->req_lock);
 	msg = axw_msg(a, NL80211_CMD_GET_INTERFACE, 0, &nlh);
 	if (msg) {
 		nla_put_u32(msg, NL80211_ATTR_IFINDEX, a->ifindex);
-		axw_send(a, msg, nlh, axw_iface_info, &w);
+		axw_send(a, msg, nlh, axw_iface_info, l);
 	}
 	mutex_unlock(&a->req_lock);
-	return w;
 }
 
 static void axw_connected(struct axw_adapter *a, struct nlattr **tb)
@@ -591,7 +670,7 @@ static void axw_connected(struct axw_adapter *a, struct nlattr **tb)
 		axw_rates_from_ies(b->ies, b->ie_len, link.rates);
 		kfree(l);
 	}
-	link.width_mhz = axw_query_width(a);
+	axw_query_iface(a, &link);
 	spin_lock_irqsave(&a->state_lock, flags);
 	a->link = link;
 	oreq = a->req_ies;
@@ -604,8 +683,8 @@ static void axw_connected(struct axw_adapter *a, struct nlattr **tb)
 	spin_unlock_irqrestore(&a->state_lock, flags);
 	kfree(oreq);
 	kfree(oresp);
-	pr_info("axw: connected to %pM (%s) at %u MHz, %u MHz wide\n", bssid,
-		axw_ssid_str(link.ssid, link.ssid_len, sbuf), link.freq_mhz, link.width_mhz);
+	pr_info("axw: connected to %pM (%s) at %u MHz, %u MHz wide, tx power %d dBm\n", bssid,
+		axw_ssid_str(link.ssid, link.ssid_len, sbuf), link.freq_mhz, link.width_mhz, link.txpower_dbm);
 	a->ops->link(a->host, 1);
 	mod_delayed_work(system_wq, &a->link_work, msecs_to_jiffies(100));
 }
@@ -979,6 +1058,15 @@ static int axw_connect_now(struct axw_adapter *a, const struct axw_connect *c)
 		    NL80211_AUTHTYPE_OPEN_SYSTEM);
 	if (c->enc != AXW_ENC_NONE)
 		nla_put_flag(msg, NL80211_ATTR_PRIVACY);
+	/* "Wireless mode": highest 802.11 generation used */
+	if (a->cfg.phy_mode >= AXW_PHY_AC) {
+		nla_put_flag(msg, NL80211_ATTR_DISABLE_EHT);
+		nla_put_flag(msg, NL80211_ATTR_DISABLE_HE);
+	}
+	if (a->cfg.phy_mode >= AXW_PHY_N)
+		nla_put_flag(msg, NL80211_ATTR_DISABLE_VHT);
+	if (a->cfg.phy_mode >= AXW_PHY_LEGACY)
+		nla_put_flag(msg, NL80211_ATTR_DISABLE_HT);
 	if (wpa1 || wpa2) {
 		nla_put_u32(msg, NL80211_ATTR_WPA_VERSIONS, wpa2 ? NL80211_WPA_VERSION_2 : NL80211_WPA_VERSION_1);
 		axw_put_suites(msg, NL80211_ATTR_CIPHER_SUITES_PAIRWISE, &pairwise, 1);
@@ -1500,6 +1588,14 @@ static int axw_open(struct axw_adapter *a)
 	int ret;
 
 	rtnl_lock();
+	if (a->dev && a->cfg.have_mac && !ether_addr_equal(a->dev->dev_addr, a->cfg.mac)) {
+		struct sockaddr sa;
+
+		sa.sa_family = a->dev->type;
+		memcpy(sa.sa_data, a->cfg.mac, ETH_ALEN);
+		ret = a->dev->netdev_ops->ndo_set_mac_address(a->dev, &sa);
+		pr_info("axw: network address %pM: %d\n", a->cfg.mac, ret);
+	}
 	ret = a->dev ? dev_open(a->dev, NULL) : -ENODEV;
 	if (!ret) {
 		/* no multicast list from Windows yet: take all multicast */
@@ -1509,8 +1605,10 @@ static int axw_open(struct axw_adapter *a)
 		a->up = true;
 	}
 	rtnl_unlock();
-	if (!ret)
+	if (!ret) {
 		axw_apply_width(a);
+		axw_iface_settings(a);
+	}
 	return ret;
 }
 
