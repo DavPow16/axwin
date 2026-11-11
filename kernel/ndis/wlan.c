@@ -54,7 +54,6 @@ struct axw_adapter {
 	char match_name[IFNAMSIZ];	/* host tests: bind by interface name */
 	struct completion bound;
 	bool was_bound;			/* later interfaces of the card: rebind_work */
-	bool want_conn;			/* Windows asked to connect, not to disconnect */
 	struct work_struct rebind_work;
 	struct net_device *dev;		/* set once bound; rtnl for teardown */
 	int ifindex;
@@ -1042,7 +1041,6 @@ int axw_connect(struct axw_adapter *a, const struct axw_connect *c)
 		return -EOPNOTSUPP;
 	flush_work(&a->connect_work);
 	a->conn_tries = 1;
-	a->want_conn = true;
 	a->conn = *c;
 	memcpy(a->conn_ssid, c->ssid, c->ssid_len);
 	a->conn.ssid = a->conn_ssid;
@@ -1058,7 +1056,6 @@ int axw_connect(struct axw_adapter *a, const struct axw_connect *c)
 int axw_disconnect(struct axw_adapter *a)
 {
 	a->conn_tries = 0;
-	a->want_conn = false;
 	return axw_disconnect_now(a);
 }
 
@@ -1520,7 +1517,7 @@ static int axw_open(struct axw_adapter *a)
 /*
  * The card's interface went away (card reset, standby) or came back: the
  * Windows adapter stays; report the link down, and when the interface is
- * back open it and reconnect if Windows still wants to be connected.
+ * back open it and scan; Wireless Zero Configuration reconnects.
  */
 static void axw_rebind_work(struct work_struct *work)
 {
@@ -1544,12 +1541,13 @@ static void axw_rebind_work(struct work_struct *work)
 	pr_info("axw: wireless interface back (%s): %d\n", a->dev ? a->dev->name : "?", ret);
 	if (ret)
 		return;
-	if (a->want_conn) {
-		a->conn_tries = 1;
-		schedule_work(&a->connect_work);
-	} else {
-		axw_scan(a, NULL, 0);
-	}
+	/*
+	 * Windows reconnects by itself after the media-disconnect (and after
+	 * resume); connecting here too raced it: its request tore down the
+	 * association in the middle of its own 4-way handshake. A fresh
+	 * list is what it needs.
+	 */
+	axw_scan(a, NULL, 0);
 }
 
 int axw_bind(struct axw_adapter *a, void *pdev, unsigned int timeout_ms)
@@ -1586,7 +1584,7 @@ int axw_bind_ifname(struct axw_adapter *a, const char *ifname, unsigned int time
 void axw_suspend(struct axw_adapter *a)
 {
 	cancel_work_sync(&a->connect_work);
-	axw_disconnect_now(a);		/* keeps want_conn */
+	axw_disconnect_now(a);
 	cancel_delayed_work_sync(&a->link_work);
 	axw_set_link_down(a);
 }

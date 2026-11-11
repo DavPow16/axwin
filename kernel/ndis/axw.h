@@ -37,10 +37,10 @@ struct axw_config {
 	axw_u32		max_width_2g;	/* MHz: 20, or 0 for no limit */
 	axw_u32		max_width_5g;	/* 5/6 GHz: 20, 40, 80, 160, or 0 */
 };
+/* (the PCIe link setting, "PciePowerSaving", goes to lkpi_pci_attach) */
 void axw_set_config(struct axw_adapter *a, const struct axw_config *c);
 void axw_unbind(struct axw_adapter *a);
-/* standby: leave the network (the request is kept: on resume the card's
- * interface comes back and the connection is made again) */
+/* standby: leave the network (Windows connects again after resume) */
 void axw_suspend(struct axw_adapter *a);
 void axw_destroy(struct axw_adapter *a);
 

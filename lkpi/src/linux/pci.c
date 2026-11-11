@@ -366,22 +366,24 @@ static int lkpi_queue_reprobe(struct device *dev, bool release_only, bool restor
 void pci_stop_and_remove_bus_device(struct pci_dev *dev)
 {
 	struct lkpi_pci_dev *lp = to_lkpi_pci(dev);
-	unsigned long oldest = lp->recovered[0];
-	int i, slot = 0;
+	int i, slot = -1, recent = 0;
 
-	for (i = 1; i < ARRAY_SIZE(lp->recovered); i++)
-		if (time_before(lp->recovered[i], oldest)) {
-			oldest = lp->recovered[i];
+	/* 0 is an empty slot (never compared as a time: jiffies is the
+	 * Windows tick count, which can be past half its range) */
+	for (i = 0; i < ARRAY_SIZE(lp->recovered); i++) {
+		if (lp->recovered[i] && time_before(jiffies, lp->recovered[i] + 10 * 60 * HZ))
+			recent++;
+		else if (slot < 0)
 			slot = i;
-		}
-	if (oldest && time_before(jiffies, oldest + 10 * 60 * HZ)) {
-		pci_err(dev, "card lost again (%d times in 10 minutes); giving up - disable and enable the adapter to retry\n",
-			(int)ARRAY_SIZE(lp->recovered) + 1);
+	}
+	if (slot < 0) {
+		pci_err(dev, "card lost %d times in 10 minutes; giving up - disable and enable the adapter to retry\n",
+			recent + 1);
 		lkpi_queue_reprobe(&dev->dev, true, false);
 		return;
 	}
 	lp->recovered[slot] = jiffies | 1;
-	pci_warn(dev, "card inaccessible; resetting it\n");
+	pci_warn(dev, "card inaccessible; resetting it (%d in the last 10 minutes)\n", recent + 1);
 	lkpi_queue_reprobe(&dev->dev, false, true);
 }
 
@@ -552,6 +554,19 @@ void *lkpi_pci_attach(const struct lkpi_os_pci_glue *glue)
 	pdev->revision = class_rev & 0xff;
 	pdev->class = class_rev >> 8;
 	pdev->pcie_cap = pci_find_capability(pdev, PCI_CAP_ID_EXP);
+	if (pdev->pcie_cap) {
+		u16 lnkctl;
+
+		pcie_capability_read_word(pdev, PCI_EXP_LNKCTL, &lnkctl);
+		pci_info(pdev, "PCIe link power saving: L0s %s, L1 %s, clock PM %s%s\n",
+			 lnkctl & PCI_EXP_LNKCTL_ASPM_L0S ? "on" : "off",
+			 lnkctl & PCI_EXP_LNKCTL_ASPM_L1 ? "on" : "off",
+			 lnkctl & PCI_EXP_LNKCTL_CLKREQ_EN ? "on" : "off",
+			 glue->no_link_pm ? " -> all off (adapter setting)" : "");
+		if (glue->no_link_pm)
+			pcie_capability_clear_word(pdev, PCI_EXP_LNKCTL,
+						   PCI_EXP_LNKCTL_ASPMC | PCI_EXP_LNKCTL_CLKREQ_EN);
+	}
 	lkpi_pci_save_config(lp);
 
 	pci_info(pdev, "[%04x:%04x] subsystem [%04x:%04x] rev %02x irq %u\n",

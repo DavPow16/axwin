@@ -91,6 +91,19 @@ static void send_test(struct axw_adapter *from, const unsigned char *src, const 
 }
 
 /* frame from station to AP and back */
+/* WZC after a media disconnect: set the SSID again once the adapter takes it */
+static int wzc_reconnect(struct axw_adapter *sta, const struct axw_connect *c)
+{
+	int i;
+
+	for (i = 0; i < 100; i++) {
+		if (axw_connect(sta, c) == 0)
+			return 1;
+		usleep(50000);
+	}
+	return 0;
+}
+
 static void ping_pong(struct axw_adapter *sta, struct host *hs, const unsigned char *sta_mac,
 		      struct axw_adapter *ap, struct host *ha, const unsigned char *ap_mac, const char *tag)
 {
@@ -252,7 +265,8 @@ int main(void)
 	}
 
 	/* the card's interface goes away and comes back (card reset, standby):
-	 * the adapter reports the link down, reopens it and reconnects */
+	 * the adapter reports the link down and reopens it; Windows (here the
+	 * test, like WZC) connects again */
 	{
 		int ev;
 
@@ -261,7 +275,9 @@ int main(void)
 		ping_pong(sta, &hs, sta_mac, ap, &ha, ap_mac, "before reset");
 		ev = hs.link_events;
 		CHECK(hwsim_sta_recreate("wlan0") == 0);
-		CHECK(wait_for(&hs.link_events, ev + 2, 15000) && hs.link);
+		CHECK(wait_for(&hs.link_events, ev + 1, 5000) && !hs.link);
+		CHECK(wzc_reconnect(sta, &c));
+		CHECK(wait_for(&hs.link_events, ev + 2, 10000) && hs.link);
 		axw_get_link(sta, &link);
 		fprintf(stderr, "ndistest: interface re-created: reconnected at %u MHz\n", link.freq_mhz);
 		ping_pong(sta, &hs, sta_mac, ap, &ha, ap_mac, "after reset");
@@ -271,7 +287,8 @@ int main(void)
 		axw_suspend(sta);
 		CHECK(wait_for(&hs.link_events, ev + 1, 2000) && !hs.link);
 		CHECK(hwsim_sta_recreate("wlan0") == 0);
-		CHECK(wait_for(&hs.link_events, ev + 2, 15000) && hs.link);
+		CHECK(wzc_reconnect(sta, &c));
+		CHECK(wait_for(&hs.link_events, ev + 2, 10000) && hs.link);
 		ping_pong(sta, &hs, sta_mac, ap, &ha, ap_mac, "after resume");
 		CHECK(axw_disconnect(sta) == 0);
 		CHECK(wait_for(&hs.link_events, ev + 3, 2000) && !hs.link);

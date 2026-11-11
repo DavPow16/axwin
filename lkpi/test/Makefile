@@ -79,11 +79,11 @@ $(OUT)/alive.o: $(TOPDIR)/kernel/bringup/alive.c
 
 $(OUT)/%_main.o: %_main.c
 	@mkdir -p $(OUT)
-	$(HCC) -m32 -O1 -g -I$(TOPDIR)/lkpi/include -Wall -c -o $@ $<
+	$(HCC) -m32 -O1 -g -MMD -MP -I$(TOPDIR)/lkpi/include -Wall -c -o $@ $<
 
 $(OUT)/host_os.o: host_os.c
 	@mkdir -p $(OUT)
-	$(HCC) -m32 -O1 -g -I$(TOPDIR)/lkpi/include -Wall -c -o $@ $<
+	$(HCC) -m32 -O1 -g -MMD -MP -I$(TOPDIR)/lkpi/include -Wall -c -o $@ $<
 
 $(OUT)/selftest: $(LINUX_OBJS) $(CRYPTO_OBJS) $(OUT)/selftest.o $(OUT)/selftest_main.o $(OUT)/host_os.o
 	$(HCC) -m32 -no-pie -fsanitize=undefined -fno-sanitize-recover=all -o $@ $^ -pthread
@@ -118,7 +118,7 @@ $(OUT)/wlan.o: $(TOPDIR)/kernel/ndis/wlan.c
 # regulatory.db (wireless-regdb) for the 5 GHz part
 $(OUT)/ndistest_main.o: ndistest_main.c
 	@mkdir -p $(OUT)
-	$(HCC) -m32 -O1 -g -I$(TOPDIR)/lkpi/include -Wall -DNDISTEST_FW_DIR='"$(CURDIR)/fw"' -c -o $@ $<
+	$(HCC) -m32 -O1 -g -MMD -MP -I$(TOPDIR)/lkpi/include -Wall -DNDISTEST_FW_DIR='"$(CURDIR)/fw"' -c -o $@ $<
 
 $(OUT)/ndistest: $(LINUX_OBJS) $(CRYPTO_OBJS) $(NDIS_HOST_OBJS) $(OUT)/ndistest_main.o $(OUT)/host_os.o
 	$(HCC) -m32 -no-pie -fsanitize=undefined -fno-sanitize-recover=all -o $@ $^ -pthread

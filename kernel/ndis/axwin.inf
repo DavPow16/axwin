@@ -117,6 +117,11 @@ HKR, Ndi\params\ChannelWidth5\enum,  "160",     0, %CW.160%
 HKR, Ndi\params\ChannelWidth5\enum,  "80",      0, %CW.80%
 HKR, Ndi\params\ChannelWidth5\enum,  "40",      0, %CW.40%
 HKR, Ndi\params\ChannelWidth5\enum,  "20",      0, %CW.20%
+HKR, Ndi\params\PciePowerSaving,     ParamDesc, 0, %PPS.Desc%
+HKR, Ndi\params\PciePowerSaving,     Type,      0, "enum"
+HKR, Ndi\params\PciePowerSaving,     Default,   0, "1"
+HKR, Ndi\params\PciePowerSaving\enum, "1",      0, %PPS.On%
+HKR, Ndi\params\PciePowerSaving\enum, "0",      0, %PPS.Off%
 
 [DebugFilter.AddReg]
 ; Vista and later filter kernel debug output; let ours through.
@@ -137,3 +142,6 @@ CW.160     = "160 MHz max"
 CW.80      = "80 MHz max"
 CW.40      = "40 MHz max"
 CW.20      = "20 MHz only"
+PPS.Desc   = "PCIe Link Power Saving"
+PPS.On     = "As set by the BIOS"
+PPS.Off    = "Off"

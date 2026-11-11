@@ -101,6 +101,7 @@ struct lkpi_os_pci_glue {
 	struct lkpi_os_pci_bar bar[6];
 	unsigned int	irq_vector;		/* opaque cookie used as Linux irq number */
 	unsigned int	irq_msi_capable;	/* 0 on XP */
+	unsigned int	no_link_pm;		/* turn off PCIe ASPM and clock PM on the card */
 	int  (*cfg_read)(void *ctx, unsigned int off, void *buf, unsigned int len);
 	int  (*cfg_write)(void *ctx, unsigned int off, const void *buf, unsigned int len);
 	int  (*irq_connect)(void *ctx, lkpi_os_isr_fn isr, void *isr_ctx);

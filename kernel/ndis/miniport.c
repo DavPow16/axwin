@@ -60,6 +60,7 @@ struct axn_adapter {
 	UCHAR			desired_bssid[6];
 	BOOLEAN			have_bssid;
 	BOOLEAN			powered_down;	/* D1-D3: card unbound */
+	BOOLEAN			no_link_pm;	/* Advanced: PCIe link power saving off */
 	ULONG			keys;		/* keys installed since last disassociation */
 
 	/* the one pending set request (NDIS 5 sends one at a time) */
@@ -1043,6 +1044,7 @@ static void axn_read_config(struct axn_adapter *ad, NDIS_HANDLE wrapper_ctx)
 	if (st == NDIS_STATUS_SUCCESS) {
 		cfg.max_width_2g = axn_read_param(ch, L"ChannelWidth24", 0);
 		cfg.max_width_5g = axn_read_param(ch, L"ChannelWidth5", 0);
+		ad->no_link_pm = axn_read_param(ch, L"PciePowerSaving", 1) == 0;
 		NdisCloseConfiguration(ch);
 	}
 	axw_set_config(ad->ax, &cfg);
@@ -1158,6 +1160,8 @@ static NDIS_STATUS NTAPI axn_initialize(PNDIS_STATUS open_err, PUINT medium_inde
 		axn_free(ad);
 		return NDIS_STATUS_RESOURCES;
 	}
+	axn_read_config(ad, wrapper_ctx);	/* Advanced tab */
+	glue.no_link_pm = ad->no_link_pm;
 	ad->pdev = lkpi_pci_attach(&glue);
 	if (!ad->pdev) {
 		AXN_LOG("no driver for this card\n");
@@ -1165,7 +1169,6 @@ static NDIS_STATUS NTAPI axn_initialize(PNDIS_STATUS open_err, PUINT medium_inde
 		axn_free(ad);
 		return NDIS_STATUS_ADAPTER_NOT_FOUND;
 	}
-	axn_read_config(ad, wrapper_ctx);
 	ret = axw_bind(ad->ax, ad->pdev, AXN_BIND_TIMEOUT_MS);
 	if (ret) {
 		AXN_LOG("wireless interface did not come up: %d\n", ret);
