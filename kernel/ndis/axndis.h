@@ -57,23 +57,28 @@ typedef int NDIS_STATUS, *PNDIS_STATUS;
 #undef NdisMWanIndicateReceiveComplete
 
 /*
- * These are macros that call through NDIS_MINIPORT_BLOCK; ndis.sys also
- * exports them as functions (for binary-compatible miniports). Use the
- * functions, so as not to depend on mingw's copy of the block layout.
- * NdisMIndicateReceivePacket has no export and stays a macro
- * (PacketIndicateHandler at offset 0xe8, as in the DDK).
+ * NdisMSendComplete, NdisMIndicateReceivePacket, NdisMIndicateStatus and
+ * friends are macros calling through NDIS_MINIPORT_BLOCK, as in the DDK:
+ * NDIS puts the handlers matching the miniport's kind there. (ndis.sys
+ * also exports functions of those names, but they are the serialized-
+ * miniport versions; NdisMSendComplete from a deserialized miniport
+ * crashes in NDIS.) Check that mingw's block layout matches XP's, from
+ * "dt ndis!_NDIS_MINIPORT_BLOCK" on XP/2003 x86.
  */
-#undef NdisMIndicateStatus
-#undef NdisMIndicateStatusComplete
-#undef NdisMSendComplete
-#undef NdisMSetInformationComplete
-#undef NdisMQueryInformationComplete
-NDISAPI VOID NTAPI NdisMIndicateStatus(NDIS_HANDLE MiniportAdapterHandle, NDIS_STATUS GeneralStatus,
-				       PVOID StatusBuffer, UINT StatusBufferSize);
-NDISAPI VOID NTAPI NdisMIndicateStatusComplete(NDIS_HANDLE MiniportAdapterHandle);
-NDISAPI VOID NTAPI NdisMSendComplete(NDIS_HANDLE MiniportAdapterHandle, PNDIS_PACKET Packet,
-				     NDIS_STATUS Status);
-NDISAPI VOID NTAPI NdisMSetInformationComplete(NDIS_HANDLE MiniportAdapterHandle, NDIS_STATUS Status);
-NDISAPI VOID NTAPI NdisMQueryInformationComplete(NDIS_HANDLE MiniportAdapterHandle, NDIS_STATUS Status);
+#define AXN_BLOCK_OFF(f, o) \
+	_Static_assert(__builtin_offsetof(NDIS_MINIPORT_BLOCK, f) == (o), #f " offset")
+AXN_BLOCK_OFF(MiniportAdapterContext, 0x00c);
+AXN_BLOCK_OFF(PacketIndicateHandler, 0x0e8);
+AXN_BLOCK_OFF(SendCompleteHandler, 0x0ec);
+AXN_BLOCK_OFF(SendResourcesHandler, 0x0f0);
+AXN_BLOCK_OFF(ResetCompleteHandler, 0x0f4);
+AXN_BLOCK_OFF(SendPacketsHandler, 0x15c);
+AXN_BLOCK_OFF(EthRxIndicateHandler, 0x164);
+AXN_BLOCK_OFF(EthRxCompleteHandler, 0x170);
+AXN_BLOCK_OFF(StatusHandler, 0x17c);
+AXN_BLOCK_OFF(StatusCompleteHandler, 0x180);
+AXN_BLOCK_OFF(TDCompleteHandler, 0x184);
+AXN_BLOCK_OFF(QueryCompleteHandler, 0x188);
+AXN_BLOCK_OFF(SetCompleteHandler, 0x18c);
 
 #endif
