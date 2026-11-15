@@ -5,58 +5,199 @@
 ; lists networks and connects (open, WEP, WPA/WPA2 personal and
 ; enterprise). Debug output: Sysinternals DebugView ("Capture Kernel").
 ;
-; Put the firmware for your card (from linux-firmware, unmodified) in
-; the same folder as this INF before installing. It is copied to
-; %SystemRoot%\System32\drivers\axwin\.
+; Firmware for every supported card comes with the driver (linux-firmware,
+; unmodified; Intel's licence in LICENCE.iwlwifi_firmware). Each card's
+; install copies only its own files to %SystemRoot%\System32\drivers\axwin\,
+; with regulatory.db (wireless-regdb).
 ;
-;   AX210      iwlwifi-ty-a0-gf-a0-89.ucode + iwlwifi-ty-a0-gf-a0.pnvm
-;   AX200      iwlwifi-cc-a0-77.ucode
-;   7260       iwlwifi-7260-17.ucode
-;
-; plus regulatory.db (from wireless-regdb) for all cards.
+; Cards: those of iwlwifi's MVM op mode - 3160/3165/3168, 7260/7265,
+; 8260/8265, 9260/9560, AX200/AX201, AX210/AX211. Not: 1000-6000 series
+; (iwldvm) and Wi-Fi 7 BE200/BE201 and newer (iwlmld).
 
 [Version]
 Signature   = "$WINDOWS NT$"
 Class       = Net
 ClassGuid   = {4D36E972-E325-11CE-BFC1-08002BE10318}
 Provider    = %Provider%
-DriverVer   = 11/10/2026,0.4.0.0
+DriverVer   = 11/15/2026,0.5.0.0
 
 [SourceDisksNames]
 1 = %DiskName%
 
 [SourceDisksFiles]
-axwin.sys                     = 1
-regulatory.db                 = 1
-iwlwifi-ty-a0-gf-a0-89.ucode  = 1
-iwlwifi-ty-a0-gf-a0.pnvm      = 1
-iwlwifi-cc-a0-77.ucode        = 1
-iwlwifi-7260-17.ucode         = 1
+axwin.sys = 1
+regulatory.db = 1
+iwlwifi-3160-17.ucode = 1
+iwlwifi-3168-29.ucode = 1
+iwlwifi-7260-17.ucode = 1
+iwlwifi-7265-17.ucode = 1
+iwlwifi-7265D-29.ucode = 1
+iwlwifi-8000C-36.ucode = 1
+iwlwifi-8265-36.ucode = 1
+iwlwifi-9000-pu-b0-jf-b0-46.ucode = 1
+iwlwifi-9260-th-b0-jf-b0-46.ucode = 1
+iwlwifi-Qu-b0-hr-b0-77.ucode = 1
+iwlwifi-Qu-b0-jf-b0-77.ucode = 1
+iwlwifi-Qu-c0-hr-b0-77.ucode = 1
+iwlwifi-Qu-c0-jf-b0-77.ucode = 1
+iwlwifi-QuZ-a0-hr-b0-77.ucode = 1
+iwlwifi-QuZ-a0-jf-b0-77.ucode = 1
+iwlwifi-cc-a0-77.ucode = 1
+iwlwifi-ma-b0-gf-a0-89.ucode = 1
+iwlwifi-ma-b0-gf-a0.pnvm = 1
+iwlwifi-ma-b0-gf4-a0-89.ucode = 1
+iwlwifi-ma-b0-gf4-a0.pnvm = 1
+iwlwifi-ma-b0-hr-b0-89.ucode = 1
+iwlwifi-so-a0-gf-a0-89.ucode = 1
+iwlwifi-so-a0-gf-a0.pnvm = 1
+iwlwifi-so-a0-gf4-a0-89.ucode = 1
+iwlwifi-so-a0-gf4-a0.pnvm = 1
+iwlwifi-so-a0-hr-b0-89.ucode = 1
+iwlwifi-so-a0-jf-b0-77.ucode = 1
+iwlwifi-ty-a0-gf-a0-89.ucode = 1
+iwlwifi-ty-a0-gf-a0.pnvm = 1
 
 [DestinationDirs]
-Driver.Files   = 12
-Fw.AX210       = 12,axwin
-Fw.AX200       = 12,axwin
-Fw.7260        = 12,axwin
-Fw.Common      = 12,axwin
+Driver.Files = 12
+Fw.Common = 12,axwin
+Fw.7260 = 12,axwin
+Fw.3160 = 12,axwin
+Fw.7265 = 12,axwin
+Fw.3165 = 12,axwin
+Fw.3168 = 12,axwin
+Fw.8260 = 12,axwin
+Fw.8265 = 12,axwin
+Fw.9260 = 12,axwin
+Fw.9560 = 12,axwin
+Fw.AX201 = 12,axwin
+Fw.AX200 = 12,axwin
+Fw.AX210 = 12,axwin
+Fw.AX211 = 12,axwin
+Fw.MA = 12,axwin
 
 [Manufacturer]
 %Mfg% = Models, NTx86
 
 [Models.NTx86]
-%AX210.Desc% = Install.AX210, PCI\VEN_8086&DEV_2725
+%7260.Desc% = Install.7260, PCI\VEN_8086&DEV_08B1
+%7260.Desc% = Install.7260, PCI\VEN_8086&DEV_08B2
+%3160.Desc% = Install.3160, PCI\VEN_8086&DEV_08B3
+%3160.Desc% = Install.3160, PCI\VEN_8086&DEV_08B4
+%7265.Desc% = Install.7265, PCI\VEN_8086&DEV_095A
+%7265.Desc% = Install.7265, PCI\VEN_8086&DEV_095B
+%3165.Desc% = Install.3165, PCI\VEN_8086&DEV_3165
+%3165.Desc% = Install.3165, PCI\VEN_8086&DEV_3166
+%3168.Desc% = Install.3168, PCI\VEN_8086&DEV_24FB
+%8260.Desc% = Install.8260, PCI\VEN_8086&DEV_24F3
+%8260.Desc% = Install.8260, PCI\VEN_8086&DEV_24F4
+%8260.Desc% = Install.8260, PCI\VEN_8086&DEV_24F5
+%8260.Desc% = Install.8260, PCI\VEN_8086&DEV_24F6
+%8265.Desc% = Install.8265, PCI\VEN_8086&DEV_24FD
+%9260.Desc% = Install.9260, PCI\VEN_8086&DEV_2526
+%9260.Desc% = Install.9260, PCI\VEN_8086&DEV_271B
+%9260.Desc% = Install.9260, PCI\VEN_8086&DEV_271C
+%9560.Desc% = Install.9560, PCI\VEN_8086&DEV_9DF0
+%9560.Desc% = Install.9560, PCI\VEN_8086&DEV_A370
+%9560.Desc% = Install.9560, PCI\VEN_8086&DEV_31DC
+%9560.Desc% = Install.9560, PCI\VEN_8086&DEV_30DC
+%AX201.Desc% = Install.AX201, PCI\VEN_8086&DEV_02F0
+%AX201.Desc% = Install.AX201, PCI\VEN_8086&DEV_06F0
+%AX201.Desc% = Install.AX201, PCI\VEN_8086&DEV_34F0
+%AX201.Desc% = Install.AX201, PCI\VEN_8086&DEV_3DF0
+%AX201.Desc% = Install.AX201, PCI\VEN_8086&DEV_43F0
+%AX201.Desc% = Install.AX201, PCI\VEN_8086&DEV_4DF0
+%AX201.Desc% = Install.AX201, PCI\VEN_8086&DEV_A0F0
 %AX200.Desc% = Install.AX200, PCI\VEN_8086&DEV_2723
-%7260.Desc%  = Install.7260,  PCI\VEN_8086&DEV_08B1
-%7260.Desc%  = Install.7260,  PCI\VEN_8086&DEV_08B2
+%AX210.Desc% = Install.AX210, PCI\VEN_8086&DEV_2725
+%AX211.Desc% = Install.AX211, PCI\VEN_8086&DEV_51F0
+%AX211.Desc% = Install.AX211, PCI\VEN_8086&DEV_51F1
+%AX211.Desc% = Install.AX211, PCI\VEN_8086&DEV_54F0
+%AX211.Desc% = Install.AX211, PCI\VEN_8086&DEV_7A70
+%AX211.Desc% = Install.AX211, PCI\VEN_8086&DEV_7AF0
+%AX211.Desc% = Install.AX211, PCI\VEN_8086&DEV_7F70
+%MA.Desc% = Install.MA, PCI\VEN_8086&DEV_2729
+%MA.Desc% = Install.MA, PCI\VEN_8086&DEV_7E40
 
-; ---- one install section per card, each copying only its firmware ----
+; ---- one install section per card family, each copying only its firmware ----
 
-[Install.AX210.NT]
+[Install.7260.NT]
 Characteristics = 0x4             ; NCF_PHYSICAL
 BusType   = 5                   ; PCI
-CopyFiles = Driver.Files, Fw.AX210, Fw.Common
+CopyFiles = Driver.Files, Fw.7260, Fw.Common
 AddReg    = Ndi.AddReg, DebugFilter.AddReg
-[Install.AX210.NT.Services]
+[Install.7260.NT.Services]
+AddService = axwin, 0x00000002, Service.Install
+
+[Install.3160.NT]
+Characteristics = 0x4             ; NCF_PHYSICAL
+BusType   = 5                   ; PCI
+CopyFiles = Driver.Files, Fw.3160, Fw.Common
+AddReg    = Ndi.AddReg, DebugFilter.AddReg
+[Install.3160.NT.Services]
+AddService = axwin, 0x00000002, Service.Install
+
+[Install.7265.NT]
+Characteristics = 0x4             ; NCF_PHYSICAL
+BusType   = 5                   ; PCI
+CopyFiles = Driver.Files, Fw.7265, Fw.Common
+AddReg    = Ndi.AddReg, DebugFilter.AddReg
+[Install.7265.NT.Services]
+AddService = axwin, 0x00000002, Service.Install
+
+[Install.3165.NT]
+Characteristics = 0x4             ; NCF_PHYSICAL
+BusType   = 5                   ; PCI
+CopyFiles = Driver.Files, Fw.3165, Fw.Common
+AddReg    = Ndi.AddReg, DebugFilter.AddReg
+[Install.3165.NT.Services]
+AddService = axwin, 0x00000002, Service.Install
+
+[Install.3168.NT]
+Characteristics = 0x4             ; NCF_PHYSICAL
+BusType   = 5                   ; PCI
+CopyFiles = Driver.Files, Fw.3168, Fw.Common
+AddReg    = Ndi.AddReg, DebugFilter.AddReg
+[Install.3168.NT.Services]
+AddService = axwin, 0x00000002, Service.Install
+
+[Install.8260.NT]
+Characteristics = 0x4             ; NCF_PHYSICAL
+BusType   = 5                   ; PCI
+CopyFiles = Driver.Files, Fw.8260, Fw.Common
+AddReg    = Ndi.AddReg, DebugFilter.AddReg
+[Install.8260.NT.Services]
+AddService = axwin, 0x00000002, Service.Install
+
+[Install.8265.NT]
+Characteristics = 0x4             ; NCF_PHYSICAL
+BusType   = 5                   ; PCI
+CopyFiles = Driver.Files, Fw.8265, Fw.Common
+AddReg    = Ndi.AddReg, DebugFilter.AddReg
+[Install.8265.NT.Services]
+AddService = axwin, 0x00000002, Service.Install
+
+[Install.9260.NT]
+Characteristics = 0x4             ; NCF_PHYSICAL
+BusType   = 5                   ; PCI
+CopyFiles = Driver.Files, Fw.9260, Fw.Common
+AddReg    = Ndi.AddReg, DebugFilter.AddReg
+[Install.9260.NT.Services]
+AddService = axwin, 0x00000002, Service.Install
+
+[Install.9560.NT]
+Characteristics = 0x4             ; NCF_PHYSICAL
+BusType   = 5                   ; PCI
+CopyFiles = Driver.Files, Fw.9560, Fw.Common
+AddReg    = Ndi.AddReg, DebugFilter.AddReg
+[Install.9560.NT.Services]
+AddService = axwin, 0x00000002, Service.Install
+
+[Install.AX201.NT]
+Characteristics = 0x4             ; NCF_PHYSICAL
+BusType   = 5                   ; PCI
+CopyFiles = Driver.Files, Fw.AX201, Fw.Common
+AddReg    = Ndi.AddReg, DebugFilter.AddReg
+[Install.AX201.NT.Services]
 AddService = axwin, 0x00000002, Service.Install
 
 [Install.AX200.NT]
@@ -67,26 +208,92 @@ AddReg    = Ndi.AddReg, DebugFilter.AddReg
 [Install.AX200.NT.Services]
 AddService = axwin, 0x00000002, Service.Install
 
-[Install.7260.NT]
+[Install.AX210.NT]
 Characteristics = 0x4             ; NCF_PHYSICAL
 BusType   = 5                   ; PCI
-CopyFiles = Driver.Files, Fw.7260, Fw.Common
+CopyFiles = Driver.Files, Fw.AX210, Fw.Common
 AddReg    = Ndi.AddReg, DebugFilter.AddReg
-[Install.7260.NT.Services]
+[Install.AX210.NT.Services]
+AddService = axwin, 0x00000002, Service.Install
+
+[Install.AX211.NT]
+Characteristics = 0x4             ; NCF_PHYSICAL
+BusType   = 5                   ; PCI
+CopyFiles = Driver.Files, Fw.AX211, Fw.Common
+AddReg    = Ndi.AddReg, DebugFilter.AddReg
+[Install.AX211.NT.Services]
+AddService = axwin, 0x00000002, Service.Install
+
+[Install.MA.NT]
+Characteristics = 0x4             ; NCF_PHYSICAL
+BusType   = 5                   ; PCI
+CopyFiles = Driver.Files, Fw.MA, Fw.Common
+AddReg    = Ndi.AddReg, DebugFilter.AddReg
+[Install.MA.NT.Services]
 AddService = axwin, 0x00000002, Service.Install
 
 [Driver.Files]
 axwin.sys
 
-[Fw.AX210]
-iwlwifi-ty-a0-gf-a0-89.ucode
-iwlwifi-ty-a0-gf-a0.pnvm
+[Fw.7260]
+iwlwifi-7260-17.ucode
+
+[Fw.3160]
+iwlwifi-3160-17.ucode
+
+[Fw.7265]
+iwlwifi-7265-17.ucode
+iwlwifi-7265D-29.ucode
+
+[Fw.3165]
+iwlwifi-7265D-29.ucode
+
+[Fw.3168]
+iwlwifi-3168-29.ucode
+
+[Fw.8260]
+iwlwifi-8000C-36.ucode
+
+[Fw.8265]
+iwlwifi-8265-36.ucode
+
+[Fw.9260]
+iwlwifi-9260-th-b0-jf-b0-46.ucode
+iwlwifi-9000-pu-b0-jf-b0-46.ucode
+
+[Fw.9560]
+iwlwifi-9000-pu-b0-jf-b0-46.ucode
+iwlwifi-9260-th-b0-jf-b0-46.ucode
+
+[Fw.AX201]
+iwlwifi-Qu-b0-hr-b0-77.ucode
+iwlwifi-Qu-b0-jf-b0-77.ucode
+iwlwifi-Qu-c0-hr-b0-77.ucode
+iwlwifi-Qu-c0-jf-b0-77.ucode
+iwlwifi-QuZ-a0-hr-b0-77.ucode
+iwlwifi-QuZ-a0-jf-b0-77.ucode
 
 [Fw.AX200]
 iwlwifi-cc-a0-77.ucode
 
-[Fw.7260]
-iwlwifi-7260-17.ucode
+[Fw.AX210]
+iwlwifi-ty-a0-gf-a0-89.ucode
+iwlwifi-ty-a0-gf-a0.pnvm
+
+[Fw.AX211]
+iwlwifi-so-a0-gf-a0-89.ucode
+iwlwifi-so-a0-gf-a0.pnvm
+iwlwifi-so-a0-gf4-a0-89.ucode
+iwlwifi-so-a0-gf4-a0.pnvm
+iwlwifi-so-a0-hr-b0-89.ucode
+iwlwifi-so-a0-jf-b0-77.ucode
+
+[Fw.MA]
+iwlwifi-ma-b0-gf-a0-89.ucode
+iwlwifi-ma-b0-gf-a0.pnvm
+iwlwifi-ma-b0-gf4-a0-89.ucode
+iwlwifi-ma-b0-gf4-a0.pnvm
+iwlwifi-ma-b0-hr-b0-89.ucode
 
 [Fw.Common]
 regulatory.db
@@ -188,11 +395,22 @@ HKR, Ndi\params\PciePowerSaving\enum, "0",      0, %PPS.Off%
 HKLM, "SYSTEM\CurrentControlSet\Control\Session Manager\Debug Print Filter", "IHVNETWORK", 0x00010001, 0xf
 
 [Strings]
+7260.Desc   = "Intel Dual Band Wireless-AC 7260 (axwin)"
+3160.Desc   = "Intel Dual Band Wireless-AC 3160 (axwin)"
+7265.Desc   = "Intel Dual Band Wireless-AC 7265 (axwin)"
+3165.Desc   = "Intel Dual Band Wireless-AC 3165 (axwin)"
+3168.Desc   = "Intel Dual Band Wireless-AC 3168 (axwin)"
+8260.Desc   = "Intel Dual Band Wireless-AC 8260 (axwin)"
+8265.Desc   = "Intel Dual Band Wireless-AC 8265 / 8275 (axwin)"
+9260.Desc   = "Intel Wireless-AC 9260 / 9162 (axwin)"
+9560.Desc   = "Intel Wireless-AC 9560 / 9461 / 9462 (axwin)"
+AX201.Desc  = "Intel Wi-Fi 6 AX201 / Wireless-AC 9560 (CNVi) (axwin)"
+AX200.Desc  = "Intel Wi-Fi 6 AX200 (axwin)"
+AX210.Desc  = "Intel Wi-Fi 6E AX210 (axwin)"
+AX211.Desc  = "Intel Wi-Fi 6E AX211 / Wi-Fi 6 AX201 (CNVi) (axwin)"
+MA.Desc     = "Intel Wi-Fi 6E AX211 (MA) (axwin)"
 Provider   = "axwin project"
 Mfg        = "Intel (axwin)"
-AX210.Desc = "Intel Wi-Fi 6E AX210 (axwin)"
-AX200.Desc = "Intel Wi-Fi 6 AX200 (axwin)"
-7260.Desc  = "Intel Dual Band Wireless-AC 7260 (axwin)"
 Svc.Desc   = "axwin Intel Wi-Fi"
 DiskName   = "axwin"
 CW24.Desc  = "Channel Width for 2.4 GHz"

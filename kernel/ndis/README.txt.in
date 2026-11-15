@@ -1,0 +1,103 @@
+axwin network adapter driver (32-bit Windows XP and later), build @HASH@
+=======================================================================
+
+The Linux wireless stack (iwlwifi + iwlmvm + mac80211 + cfg80211) inside
+an NDIS 5.1 miniport. Windows sees a wireless network adapter, and
+Wireless Zero Configuration ("View Available Wireless Networks") lists
+and joins networks.
+
+Cards (firmware included, linux-firmware @FWVER@):
+  Wireless-AC 3160, 3165, 3168, 7260, 7265, 8260, 8265/8275,
+  9260/9162, 9560/9461/9462, Wi-Fi 6 AX200, AX201,
+  Wi-Fi 6E AX210, AX211.
+Not supported: the 1000-6000 series (they have XP drivers from Intel)
+and Wi-Fi 7 cards (BE200 and newer).
+
+Install
+-------
+1. Unzip everything into one folder (firmware, regulatory.db and the
+   INF must stay together). Installing copies only your card's firmware
+   to System32\drivers\axwin. Intel's firmware licence:
+   LICENCE.iwlwifi_firmware.
+2. Uninstall the previous axwin/axscan test driver from Device Manager
+   (it lives under "System devices"), then Action -> Scan for hardware
+   changes, and install this one with Have Disk. It appears under
+   "Network adapters" with your card's name and "(axwin)".
+3. Run DebugView (Capture Kernel) the first time.
+
+Try, in order
+-------------
+1. The adapter shows up and View Available Wireless Networks lists your
+   networks (an initial scan runs as soon as the adapter starts).
+2. Connect to your network. WPA2-Personal is what WZC will use for most
+   home networks; open networks work too. On XP SP2 without the WPA2
+   update (KB893357), WZC only offers WPA; SP3 includes it.
+3. ipconfig should show a DHCP address; try ping and a web page.
+
+The debug log shows each step:
+  axwin: adapter ready
+  axw: N network(s) in range
+  axw: connecting to <ssid> <bssid> (<freq> MHz, <signal> dBm): 0
+  axw: connected to <bssid> (<ssid>) at <freq> MHz, <width> MHz wide, tx power <n> dBm
+  axw: pairwise key 0 (cipher 000fac:4, 16 bytes): 0    <- WPA2 4-way done
+  axw: group key 1 (...): 0
+
+Settings
+--------
+Device Manager -> the adapter -> Properties -> Advanced:
+  Aggregation (A-MPDU)        On / Receive only / Off (less throughput, lighter load)
+  Bluetooth Coexistence       On / Off (cards with Bluetooth: 7260, 8260, 9260...)
+  Channel Width for 2.4 GHz   Auto (40 MHz if the router uses it) / 20 MHz only
+  Channel Width for 5 GHz     Auto (up to 160) / 160 / 80 / 40 MHz max / 20 MHz only
+  Network Address             12 hex digits to replace the card's MAC address
+  PCIe Link Power Saving      As set by the BIOS / Off
+  Power Saving (802.11)       Off (maximum performance) / On
+  Preferred Band              Auto (5 GHz when usable) / 5 GHz / 2.4 GHz / none
+  Roaming Aggressiveness      Off / 1 Lowest .. 3 Medium (default) .. 5 Highest
+  Transmit Power              Highest / 17 / 14 / 11 / 8 dBm
+  Wireless Bands              All / 2.4+5 GHz / 2.4 GHz only / 5 GHz only
+  Wireless Mode               802.11ax / 802.11ac / 802.11n / 802.11a/b/g only
+The log shows them at start ("axw: settings: ...") and, on connect, the
+width and transmit power in use.
+Changing a value restarts the adapter (it reconnects by itself). The
+limit is also advertised to the router, so it sends at that width too.
+Narrower is slower at a good signal but can hold up better at a weak one
+or near interfering networks. Upgrading this driver over an installed one
+keeps the values.
+
+Please send the DebugView log either way. A blue screen photo is enough
+for crashes; I have the link map for this build.
+
+Standby and hibernate: the adapter powers the card down and up again
+instead of being removed by Windows; Windows reconnects on resume:
+  axwin: power off (D3) ... axwin: power on (D0): card 0
+  axw: wireless interface back (wlan0): 0
+  axw: connecting to ...
+
+Card recovery: if the card stops answering (it reset itself: a PCIe
+link drop or a power glitch, as seen once on the 7260), the driver puts
+its PCI settings back and restarts it, and Windows reconnects:
+  card inaccessible; resetting it
+  restoring PCI config (command ..., BAR0 ...)
+  card reset and back up
+After three of those in ten minutes it gives up (disable and enable the
+adapter to retry); a card that keeps doing that has a hardware problem.
+
+If a card keeps dropping out, try Advanced -> "PCIe Link Power Saving"
+= Off (the card then never puts the PCIe link to sleep; costs a little
+power). The log shows what the BIOS had set:
+  PCIe link power saving: L0s off, L1 on, clock PM on -> all off
+
+Roaming: with a weak signal (Medium: below -70 dBm) the adapter looks
+for another AP of the same network on the channels where it has seen
+one, and moves when one is clearly better (Medium: 10 dB). Windows sees
+the move as a new connection and redoes the WPA handshake; the link is
+not reported down. In the log:
+  axw: signal -74 dBm: looking for a better AP (1 channel(s))
+  axw: roaming from <old> (5180 MHz, -74 dBm) to <new> (5500 MHz, -52 dBm)
+  axw: roamed
+  axwin: media connected (roamed)
+Not when the AP was picked by BSSID in Windows.
+
+Known limits of this build: no wake-up (Wake on LAN), no ad hoc
+networks, no 6 GHz.
