@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-pecheck.py - verify (and finalize) a 32-bit kernel driver image for an
-old Windows target.
+pecheck.py - verify (and finalize) a kernel driver image (x86 or x64) for
+an old Windows target.
 
   pecheck.py [--target 0x501] [--fix-checksum] driver.sys
 
 Checks:
-  * i386 machine, NATIVE subsystem, no TLS, no CRT-style imports
+  * i386 or AMD64 machine, NATIVE subsystem, no TLS, no CRT-style imports
   * OS/subsystem version fields <= target (so the loader accepts it)
   * every import comes from an allowed kernel module and is exported by
     that module on the target Windows version
@@ -48,7 +48,7 @@ def version_ok(spec, target):
     return target == int(spec, 16)
 
 
-def load_exports(spec_file, target):
+def load_exports(spec_file, target, arch):
     exports = set()
     with open(spec_file, encoding="utf-8", errors="replace") as f:
         for line in f:
@@ -68,7 +68,8 @@ def load_exports(spec_file, target):
                 key, _, val = fl.partition("=")
                 if key == "-arch":
                     archs = val.split(",")
-                    if not ({"i386", "win32"} & set(archs)):
+                    want = {"i386", "win32"} if arch == "x86" else {"x86_64", "amd64", "win64"}
+                    if not (want & set(archs)):
                         keep = False
                 elif key == "-version":
                     if not version_ok(val, target):
@@ -102,8 +103,10 @@ def main():
     pe = pefile.PE(args.image)
     fh, oh = pe.FILE_HEADER, pe.OPTIONAL_HEADER
 
-    if fh.Machine != 0x14C:
-        errors.append(f"machine 0x{fh.Machine:x} is not i386")
+    arch = {0x14C: "x86", 0x8664: "x64"}.get(fh.Machine)
+    if not arch:
+        errors.append(f"machine 0x{fh.Machine:x} is neither i386 nor AMD64")
+        arch = "x86"
     if oh.Subsystem != 1:
         errors.append(f"subsystem {oh.Subsystem} is not NATIVE (1)")
     for what, maj, mn in (
@@ -124,7 +127,7 @@ def main():
             continue
         if dll not in cache:
             cache[dll] = load_exports(os.path.join(SPEC_DIR, MODULES[dll]),
-                                      target)
+                                      target, arch)
         for imp in entry.imports:
             n_imports += 1
             if imp.name is None:

@@ -59,7 +59,7 @@ void lkpi_os_unmap_io(void *va, lkpi_os_size_t len)
 		MmUnmapIoSpace(va, len);
 }
 
-unsigned long lkpi_os_total_pages(void)
+lkpi_os_size_t lkpi_os_total_pages(void)
 {
 	/* No cheap, XP-compatible query; only used for sizing heuristics. */
 	return (512UL << 20) >> PAGE_SHIFT;
@@ -207,7 +207,7 @@ void lkpi_os_sleep(lkpi_os_s64 interval_100ns)
 	KeDelayExecutionThread(KernelMode, FALSE, &t);
 }
 
-void lkpi_os_stall_us(unsigned long us)
+void lkpi_os_stall_us(unsigned int us)
 {
 	/* KeStallExecutionProcessor is documented for <= 50 us at a time */
 	while (us > 50) {
@@ -259,7 +259,7 @@ void lkpi_os_timer_init(void *ktimer)
 	KeInitializeTimer((PKTIMER)ktimer);
 }
 
-int lkpi_os_timer_set(void *ktimer, void *kdpc, lkpi_os_s64 due_100ns, unsigned long period_ms)
+int lkpi_os_timer_set(void *ktimer, void *kdpc, lkpi_os_s64 due_100ns, unsigned int period_ms)
 {
 	LARGE_INTEGER due;
 

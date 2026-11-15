@@ -11,7 +11,12 @@
 
 /* architecture: 32-bit x86, little endian */
 #define CONFIG_X86 1
+#ifdef __x86_64__
+#define CONFIG_X86_64 1
+#define CONFIG_64BIT 1
+#else
 #define CONFIG_X86_32 1
+#endif
 #define CONFIG_64BIT_DMA_ADDR 1		/* dma_addr_t is 64-bit (PAE-safe) */
 #define CONFIG_ARCH_DMA_ADDR_T_64BIT 1
 #define CONFIG_HZ 1000

@@ -1,5 +1,6 @@
 ; axwin.inf - Intel Wi-Fi network adapter, Linux iwlwifi + mac80211 inside
-; an NDIS 5.1 miniport (32-bit Windows XP and later)
+; an NDIS 5.1 miniport: 32-bit (x86\) and 64-bit (x64\) Windows, XP to 7.
+; 64-bit Vista/7 load the test-signed x64 driver only in test mode.
 ;
 ; Windows sees a wireless network adapter; Wireless Zero Configuration
 ; lists networks and connects (open, WEP, WPA/WPA2 personal and
@@ -24,8 +25,13 @@ DriverVer   = 11/15/2026,0.5.0.0
 [SourceDisksNames]
 1 = %DiskName%
 
+[SourceDisksFiles.x86]
+axwin.sys = 1,x86
+
+[SourceDisksFiles.amd64]
+axwin.sys = 1,x64
+
 [SourceDisksFiles]
-axwin.sys = 1
 regulatory.db = 1
 iwlwifi-3160-17.ucode = 1
 iwlwifi-3168-29.ucode = 1
@@ -76,9 +82,49 @@ Fw.AX211 = 12,axwin
 Fw.MA = 12,axwin
 
 [Manufacturer]
-%Mfg% = Models, NTx86
+%Mfg% = Models, NTx86, NTamd64
 
 [Models.NTx86]
+%7260.Desc% = Install.7260, PCI\VEN_8086&DEV_08B1
+%7260.Desc% = Install.7260, PCI\VEN_8086&DEV_08B2
+%3160.Desc% = Install.3160, PCI\VEN_8086&DEV_08B3
+%3160.Desc% = Install.3160, PCI\VEN_8086&DEV_08B4
+%7265.Desc% = Install.7265, PCI\VEN_8086&DEV_095A
+%7265.Desc% = Install.7265, PCI\VEN_8086&DEV_095B
+%3165.Desc% = Install.3165, PCI\VEN_8086&DEV_3165
+%3165.Desc% = Install.3165, PCI\VEN_8086&DEV_3166
+%3168.Desc% = Install.3168, PCI\VEN_8086&DEV_24FB
+%8260.Desc% = Install.8260, PCI\VEN_8086&DEV_24F3
+%8260.Desc% = Install.8260, PCI\VEN_8086&DEV_24F4
+%8260.Desc% = Install.8260, PCI\VEN_8086&DEV_24F5
+%8260.Desc% = Install.8260, PCI\VEN_8086&DEV_24F6
+%8265.Desc% = Install.8265, PCI\VEN_8086&DEV_24FD
+%9260.Desc% = Install.9260, PCI\VEN_8086&DEV_2526
+%9260.Desc% = Install.9260, PCI\VEN_8086&DEV_271B
+%9260.Desc% = Install.9260, PCI\VEN_8086&DEV_271C
+%9560.Desc% = Install.9560, PCI\VEN_8086&DEV_9DF0
+%9560.Desc% = Install.9560, PCI\VEN_8086&DEV_A370
+%9560.Desc% = Install.9560, PCI\VEN_8086&DEV_31DC
+%9560.Desc% = Install.9560, PCI\VEN_8086&DEV_30DC
+%AX201.Desc% = Install.AX201, PCI\VEN_8086&DEV_02F0
+%AX201.Desc% = Install.AX201, PCI\VEN_8086&DEV_06F0
+%AX201.Desc% = Install.AX201, PCI\VEN_8086&DEV_34F0
+%AX201.Desc% = Install.AX201, PCI\VEN_8086&DEV_3DF0
+%AX201.Desc% = Install.AX201, PCI\VEN_8086&DEV_43F0
+%AX201.Desc% = Install.AX201, PCI\VEN_8086&DEV_4DF0
+%AX201.Desc% = Install.AX201, PCI\VEN_8086&DEV_A0F0
+%AX200.Desc% = Install.AX200, PCI\VEN_8086&DEV_2723
+%AX210.Desc% = Install.AX210, PCI\VEN_8086&DEV_2725
+%AX211.Desc% = Install.AX211, PCI\VEN_8086&DEV_51F0
+%AX211.Desc% = Install.AX211, PCI\VEN_8086&DEV_51F1
+%AX211.Desc% = Install.AX211, PCI\VEN_8086&DEV_54F0
+%AX211.Desc% = Install.AX211, PCI\VEN_8086&DEV_7A70
+%AX211.Desc% = Install.AX211, PCI\VEN_8086&DEV_7AF0
+%AX211.Desc% = Install.AX211, PCI\VEN_8086&DEV_7F70
+%MA.Desc% = Install.MA, PCI\VEN_8086&DEV_2729
+%MA.Desc% = Install.MA, PCI\VEN_8086&DEV_7E40
+
+[Models.NTamd64]
 %7260.Desc% = Install.7260, PCI\VEN_8086&DEV_08B1
 %7260.Desc% = Install.7260, PCI\VEN_8086&DEV_08B2
 %3160.Desc% = Install.3160, PCI\VEN_8086&DEV_08B3

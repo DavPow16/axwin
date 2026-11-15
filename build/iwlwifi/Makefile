@@ -5,7 +5,7 @@ include ../kdriver.mk
 include ../lkpi.mk
 
 SRC := $(TOPDIR)/upstream/iwlwifi
-OUT := $(TOPDIR)/out/iwlwifi
+OUT := $(BUILDDIR)/iwlwifi
 
 include objs.mk
 OBJS := $(IWL_OBJS)
@@ -22,7 +22,7 @@ $(OUT)/libiwlwifi.a: $(OBJS)
 
 $(OUT)/%.o: $(SRC)/%.c
 	@mkdir -p $(dir $@)
-	$(KCC) $(CFLAGS) -MMD -MP -c -o $@ $<
+	$(call lkpi_cc,-I$(SRC) -DKBUILD_MODNAME='"iwlwifi"')
 
 -include $(shell find $(OUT) -name "*.d" 2>/dev/null)
 

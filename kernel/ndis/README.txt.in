@@ -1,10 +1,14 @@
-axwin network adapter driver (32-bit Windows XP and later), build @HASH@
-=======================================================================
+axwin network adapter driver, build @HASH@
+=========================================
 
 The Linux wireless stack (iwlwifi + iwlmvm + mac80211 + cfg80211) inside
-an NDIS 5.1 miniport. Windows sees a wireless network adapter, and
-Wireless Zero Configuration ("View Available Wireless Networks") lists
-and joins networks.
+an NDIS 5.1 miniport. Windows sees a wireless network adapter, and its
+wireless client (XP: Wireless Zero Configuration, "View Available
+Wireless Networks"; Vista/7: the network icon) lists and joins networks.
+
+Windows: XP, Vista and 7, 32-bit (x86\) and 64-bit (x64\); the INF
+picks the right one. Windows 8 and later need the NDIS 6 driver (not
+done yet).
 
 Cards (firmware included, linux-firmware @FWVER@):
   Wireless-AC 3160, 3165, 3168, 7260, 7265, 8260, 8265/8275,
@@ -24,6 +28,21 @@ Install
    changes, and install this one with Have Disk. It appears under
    "Network adapters" with your card's name and "(axwin)".
 3. Run DebugView (Capture Kernel) the first time.
+
+64-bit Vista and 7
+------------------
+64-bit Vista/7 only load drivers with a Microsoft signature. This one
+is test-signed (axwin-test.cer), which they accept in test mode:
+1. Command Prompt as administrator:
+     bcdedit /set testsigning on
+   and restart ("Test Mode" shows in a corner of the desktop; undo with
+   bcdedit /set testsigning off). Or, for one boot only: F8 at start-up
+   -> "Disable Driver Signature Enforcement".
+2. Install with Have Disk as above; answer "Install this driver software
+   anyway" when Windows cannot verify the publisher.
+XP x64 needs neither.
+The first start logs "miniport block: context ok, ..." - if it says the
+layout does not match, the adapter stops there; please send the log.
 
 Try, in order
 -------------

@@ -1126,6 +1126,32 @@ static NDIS_STATUS NTAPI axn_initialize(PNDIS_STATUS open_err, PUINT medium_inde
 			     NDIS_ATTRIBUTE_IGNORE_PACKET_TIMEOUT, NdisInterfacePci);
 	NdisMGetDeviceProperty(handle, &ad->pdo, &ad->fdo, &ad->next, NULL, NULL);
 
+	/*
+	 * The completion macros call through NDIS_MINIPORT_BLOCK at offsets
+	 * from mingw's header (checked at build time for x86 only). The
+	 * context just set must read back from it, and the handlers must be
+	 * NDIS's; otherwise stop here rather than jump through a wrong field.
+	 */
+	{
+		PNDIS_MINIPORT_BLOCK b = (PNDIS_MINIPORT_BLOCK)handle;
+		ULONG_PTR ndis = (ULONG_PTR)(void *)NdisMSetAttributesEx, lo = ndis - 0x400000, hi = ndis + 0x400000;
+		void *h[] = { (void *)b->SendCompleteHandler, (void *)b->StatusHandler,
+			      (void *)b->StatusCompleteHandler, (void *)b->QueryCompleteHandler,
+			      (void *)b->SetCompleteHandler, (void *)b->PacketIndicateHandler };
+		int i, bad = b->MiniportAdapterContext != (NDIS_HANDLE)ad;
+
+		for (i = 0; i < ARRAYSIZE(h); i++)
+			if (h[i] && ((ULONG_PTR)h[i] < lo || (ULONG_PTR)h[i] > hi))
+				bad = 1;
+		AXN_LOG("miniport block: context %s, handlers %p %p %p %p %p %p%s\n",
+			b->MiniportAdapterContext == (NDIS_HANDLE)ad ? "ok" : "WRONG",
+			h[0], h[1], h[2], h[3], h[4], h[5], bad ? " - layout does not match this Windows" : "");
+		if (bad) {
+			axn_free(ad);
+			return NDIS_STATUS_FAILURE;
+		}
+	}
+
 	NdisAllocatePacketPool(&st, &ad->pkt_pool, AXN_RX_POOL, PROTOCOL_RESERVED_SIZE_IN_PACKET);
 	if (st == NDIS_STATUS_SUCCESS)
 		NdisAllocateBufferPool(&st, &ad->buf_pool, AXN_RX_POOL);

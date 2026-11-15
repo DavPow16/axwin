@@ -2,7 +2,7 @@
 include ../kdriver.mk
 include ../lkpi.mk
 
-OUT := $(TOPDIR)/out/lkpi
+OUT := $(BUILDDIR)/lkpi
 LSRC := $(TOPDIR)/lkpi/src/linux
 OSRC := $(TOPDIR)/lkpi/src/os
 
@@ -26,7 +26,7 @@ $(OUT)/linux/string.o: CFLAGS_EXTRA := -fno-builtin -fno-tree-loop-distribute-pa
 
 $(OUT)/linux/%.o: $(LSRC)/%.c
 	@mkdir -p $(dir $@)
-	$(KCC) $(LKPI_CFLAGS) $(CFLAGS_EXTRA) -I$(LSRC) -DKBUILD_MODNAME='"lkpi"' -MMD -MP -c -o $@ $<
+	$(call lkpi_cc,$(CFLAGS_EXTRA) -I$(LSRC) -DKBUILD_MODNAME='"lkpi"')
 
 $(OUT)/os/%.o: $(OSRC)/%.c
 	@mkdir -p $(dir $@)

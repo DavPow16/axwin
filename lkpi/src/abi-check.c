@@ -13,4 +13,4 @@ _Static_assert(sizeof(KEVENT) <= LKPI_OS_KEVENT_SIZE, "KEVENT storage");
 _Static_assert(sizeof(KTIMER) <= LKPI_OS_KTIMER_SIZE, "KTIMER storage");
 _Static_assert(sizeof(struct lkpi_os_dpc) <= LKPI_OS_KDPC_SIZE, "KDPC storage");
 _Static_assert(__alignof__(KTIMER) <= 8 && __alignof__(KDPC) <= 8, "alignment");
-_Static_assert(sizeof(KSPIN_LOCK) == sizeof(unsigned long), "spinlock word");
+_Static_assert(sizeof(KSPIN_LOCK) == sizeof(void *), "spinlock word (a Linux-side long)");

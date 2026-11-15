@@ -63,8 +63,10 @@ typedef int NDIS_STATUS, *PNDIS_STATUS;
  * also exports functions of those names, but they are the serialized-
  * miniport versions; NdisMSendComplete from a deserialized miniport
  * crashes in NDIS.) Check that mingw's block layout matches XP's, from
- * "dt ndis!_NDIS_MINIPORT_BLOCK" on XP/2003 x86.
+ * "dt ndis!_NDIS_MINIPORT_BLOCK" on XP/2003 x86. For x64 there is no
+ * such reference here: axn_initialize checks the block at run time.
  */
+#ifndef _WIN64
 #define AXN_BLOCK_OFF(f, o) \
 	_Static_assert(__builtin_offsetof(NDIS_MINIPORT_BLOCK, f) == (o), #f " offset")
 AXN_BLOCK_OFF(MiniportAdapterContext, 0x00c);
@@ -80,5 +82,6 @@ AXN_BLOCK_OFF(StatusCompleteHandler, 0x180);
 AXN_BLOCK_OFF(TDCompleteHandler, 0x184);
 AXN_BLOCK_OFF(QueryCompleteHandler, 0x188);
 AXN_BLOCK_OFF(SetCompleteHandler, 0x18c);
+#endif
 
 #endif

@@ -16,11 +16,21 @@
 #define LKPI_OS_H
 
 #define LKPI_OS_DISPATCH_LEVEL	2
+#ifdef __x86_64__
+#define LKPI_OS_KEVENT_SIZE	24
+#define LKPI_OS_KTIMER_SIZE	64
+#define LKPI_OS_KDPC_SIZE	80	/* KDPC + {fn, ctx} */
+#else
 #define LKPI_OS_KEVENT_SIZE	16
 #define LKPI_OS_KTIMER_SIZE	40
 #define LKPI_OS_KDPC_SIZE	40	/* KDPC + {fn, ctx} */
+#endif
 
-typedef unsigned long lkpi_os_size_t;
+/*
+ * No plain long in this interface: on x64 the Linux side is compiled with
+ * a 64-bit long (tools/lp64.py) and the Windows side with a 32-bit one.
+ */
+typedef __SIZE_TYPE__ lkpi_os_size_t;
 typedef unsigned long long lkpi_os_u64;
 typedef long long lkpi_os_s64;
 
@@ -33,7 +43,7 @@ void lkpi_os_contig_free(void *p, lkpi_os_size_t size);
 lkpi_os_u64 lkpi_os_virt_to_phys(const void *va);
 void *lkpi_os_map_io(lkpi_os_u64 phys, lkpi_os_size_t len);	/* uncached */
 void lkpi_os_unmap_io(void *va, lkpi_os_size_t len);
-unsigned long lkpi_os_total_pages(void);
+lkpi_os_size_t lkpi_os_total_pages(void);
 
 /* ---- IRQL, CPUs, spin locks ---- */
 unsigned char lkpi_os_irql(void);
@@ -56,7 +66,7 @@ void lkpi_os_thread_join(void *thread);		/* waits, then releases the handle */
 void *lkpi_os_thread_self(void);		/* KTHREAD pointer, unique per thread */
 void lkpi_os_yield(void);
 void lkpi_os_sleep(lkpi_os_s64 interval_100ns);	/* PASSIVE only */
-void lkpi_os_stall_us(unsigned long us);	/* busy wait, any IRQL */
+void lkpi_os_stall_us(unsigned int us);	/* busy wait, any IRQL */
 
 /* ---- timers + DPCs (storage per LKPI_OS_*_SIZE, 8-aligned) ---- */
 typedef void (*lkpi_os_cb)(void *ctx);
@@ -65,7 +75,7 @@ int lkpi_os_dpc_queue(void *kdpc);		/* 1 if newly queued */
 int lkpi_os_dpc_remove(void *kdpc);		/* 1 if it was queued */
 void lkpi_os_timer_init(void *ktimer);
 /* due: relative 100 ns; period_ms 0 = one-shot. Returns 1 if it was already set. */
-int lkpi_os_timer_set(void *ktimer, void *kdpc, lkpi_os_s64 due_100ns, unsigned long period_ms);
+int lkpi_os_timer_set(void *ktimer, void *kdpc, lkpi_os_s64 due_100ns, unsigned int period_ms);
 int lkpi_os_timer_cancel(void *ktimer);		/* 1 if it was set */
 void lkpi_os_flush_dpcs(void);			/* wait until DPCs queued so far have run */
 /* run fn(ctx) once on every CPU at DISPATCH_LEVEL and wait; used for RCU */

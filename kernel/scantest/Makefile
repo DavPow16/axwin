@@ -3,12 +3,12 @@
 include ../../build/kdriver.mk
 include ../../build/lkpi.mk
 
-OUT  := $(TOPDIR)/out/scantest
-W    := $(TOPDIR)/out/wireless
+OUT  := $(BUILDDIR)/scantest
+W    := $(BUILDDIR)/wireless
 # whole archives: these subsystems are reached only through initcalls
 STACK := $(W)/libiwlmvm.a $(W)/libmac80211.a $(W)/libcfg80211.a $(W)/liblinuxlib.a \
-         $(TOPDIR)/out/iwlwifi/libiwlwifi.a
-LIBS  := $(TOPDIR)/out/lkpi/liblkpi.a $(TOPDIR)/out/lkpi/liblkpi_os.a
+         $(BUILDDIR)/iwlwifi/libiwlwifi.a
+LIBS  := $(BUILDDIR)/lkpi/liblkpi.a $(BUILDDIR)/lkpi/liblkpi_os.a
 
 all: $(OUT)/axscan.sys
 
@@ -18,11 +18,11 @@ $(OUT)/pnp.o: ../bringup/bringup.c
 
 $(OUT)/scantest.o: scantest.c
 	@mkdir -p $(OUT)
-	$(KCC) $(LKPI_CFLAGS) -DKBUILD_MODNAME='"scantest"' -DLKPI_MODULE_LEVEL=o -MMD -MP -c -o $@ $<
+	$(call lkpi_cc,-DKBUILD_MODNAME='"scantest"' -DLKPI_MODULE_LEVEL=o)
 
 $(OUT)/iwlwifi-intx.o: $(TOPDIR)/lkpi/glue/iwlwifi-intx.c
 	@mkdir -p $(OUT)
-	$(KCC) $(LKPI_CFLAGS) -I$(TOPDIR)/upstream/iwlwifi -DKBUILD_MODNAME='"iwlwifi"' -MMD -MP -c -o $@ $<
+	$(call lkpi_cc,-I$(TOPDIR)/upstream/iwlwifi -DKBUILD_MODNAME='"iwlwifi"')
 
 OBJS := $(OUT)/pnp.o $(OUT)/iwlwifi-intx.o $(OUT)/scantest.o
 

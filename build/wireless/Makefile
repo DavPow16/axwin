@@ -3,7 +3,7 @@ include ../kdriver.mk
 include ../lkpi.mk
 
 UP  := $(TOPDIR)/upstream
-OUT := $(TOPDIR)/out/wireless
+OUT := $(BUILDDIR)/wireless
 
 include $(TOPDIR)/build/wireless/objs.mk
 
@@ -24,19 +24,19 @@ $(OUT)/%.a:
 
 $(OUT)/cfg80211/%.o: $(UP)/net/wireless/%.c
 	@mkdir -p $(dir $@)
-	$(KCC) $(LKPI_CFLAGS) -I$(UP)/net/wireless -DKBUILD_MODNAME='"cfg80211"' -DLKPI_MODULE_LEVEL=e -MMD -MP -c -o $@ $<
+	$(call lkpi_cc,-I$(UP)/net/wireless -DKBUILD_MODNAME='"cfg80211"' -DLKPI_MODULE_LEVEL=e)
 
 $(OUT)/mac80211/%.o: $(UP)/net/mac80211/%.c
 	@mkdir -p $(dir $@)
-	$(KCC) $(LKPI_CFLAGS) -I$(UP)/net/mac80211 -DKBUILD_MODNAME='"mac80211"' -DLKPI_MODULE_LEVEL=f -MMD -MP -c -o $@ $<
+	$(call lkpi_cc,-I$(UP)/net/mac80211 -DKBUILD_MODNAME='"mac80211"' -DLKPI_MODULE_LEVEL=f)
 
 $(OUT)/mvm/%.o: $(UP)/iwlwifi/mvm/%.c
 	@mkdir -p $(dir $@)
-	$(KCC) $(LKPI_CFLAGS) -I$(UP)/iwlwifi -DKBUILD_MODNAME='"iwlmvm"' -DLKPI_MODULE_LEVEL=n -MMD -MP -c -o $@ $<
+	$(call lkpi_cc,-I$(UP)/iwlwifi -DKBUILD_MODNAME='"iwlmvm"' -DLKPI_MODULE_LEVEL=n)
 
 $(OUT)/lib/%.o: $(UP)/lib/%.c
 	@mkdir -p $(dir $@)
-	$(KCC) $(LKPI_CFLAGS) -DKBUILD_MODNAME='"lib"' -DLKPI_MODULE_LEVEL=d -MMD -MP -c -o $@ $<
+	$(call lkpi_cc,-DKBUILD_MODNAME='"lib"' -DLKPI_MODULE_LEVEL=d)
 
 -include $(shell find $(OUT) -name "*.d" 2>/dev/null)
 

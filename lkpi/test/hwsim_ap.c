@@ -448,7 +448,19 @@ int hwsim_ap_start_5ghz(void)
 	msg = ap_msg(NL80211_CMD_STOP_AP, &nlh);
 	ap_send(msg, nlh);
 	ap_ssid = AP_SSID "5";
-	ap_start(true);
+	/* the US rules reach this radio in more than one regulatory pass;
+	 * a channel usable a moment ago can still be refused once */
+	for (i = 0; i < 10; i++) {
+		int e = errors;
+
+		ap_start(true);
+		if (errors == e)
+			break;
+		errors = e;
+		mutex_unlock(&req_lock);
+		msleep(200);
+		ap_lock(&bss[0]);
+	}
 	mutex_unlock(&req_lock);
 	flush_work(&rx_work);
 	pr_info("hwsim_ap: AP \"%s\" on 5180 MHz, 80 MHz wide: %s\n", ap_ssid,
