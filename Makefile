@@ -1,10 +1,22 @@
-# Top-level build. Requires: i686-w64-mingw32 GCC/binutils, python3 + pefile;
-# for "make check" also a 32-bit host gcc (gcc-multilib).
-#   make            build the drivers (out/hello, out/bringup)
-#   make check      + ABI check + host unit tests + host probe test
+# Top-level build. Requires: mingw-w64 GCC/binutils (i686, and x86_64 for
+# 64-bit), python3 + pefile; "make check" also a 32-bit host gcc
+# (gcc-multilib); "make package" also zstd and osslsigncode.
+#   make / make ndis   out/ndis/axwin.sys (32-bit)
+#   make ndis-x64      out-x64/ndis/axwin.sys (64-bit)
+#   make check         ABI check + host tests (FW_DIR=<firmware for the probe tests>)
+#   make package FWSRC=<linux-firmware>/intel/iwlwifi FWVER=<date>
 #   make clean
 
-all: hello bringup
+all: ndis
+
+ndis:
+	$(MAKE) -C kernel/ndis
+
+ndis-x64:
+	$(MAKE) -C kernel/ndis ARCH=x64
+
+scantest:
+	$(MAKE) -C kernel/scantest
 
 hello:
 	$(MAKE) -C kernel/hello
@@ -12,12 +24,15 @@ hello:
 bringup:
 	$(MAKE) -C kernel/bringup
 
-# FW_DIR: folder with iwlwifi-ty-a0-gf-a0-89.ucode for the host probe test
-check: all
+check:
 	$(MAKE) -s -f build/abi-check.mk
+	$(MAKE) -s -f build/abi-check.mk ARCH=x64
 	$(MAKE) -C lkpi/test run
 
-clean:
-	rm -rf out
+package: ndis ndis-x64
+	tools/package-ndis.sh "$(FWSRC)" "$(FWVER)" axwin-ndis.zip
 
-.PHONY: all hello bringup check clean
+clean:
+	rm -rf out out-x64
+
+.PHONY: all ndis ndis-x64 scantest hello bringup check package clean

@@ -2,3 +2,5 @@
 *.o
 *.a
 /out-x64/
+/axwin-ndis.zip
+*.tar.gz

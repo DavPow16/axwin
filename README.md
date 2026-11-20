@@ -1,10 +1,34 @@
-# axwin — Intel Wi-Fi (iwlwifi) for 32-bit Windows XP and later
+# axwin — Intel Wi-Fi (iwlwifi) for Windows XP, Vista and 7
 
 An open-source (GPL-2.0) Windows driver for Intel wireless cards, built by
 running the **unmodified Linux `iwlwifi` driver** and the Linux 802.11 stack
-(mac80211, cfg80211, nl80211) on top of a Linux kernel API shim, the same approach FreeBSD takes with LinuxKPI. The first target
-is the AX210 on 32-bit Windows XP. Every card the `iwlwifi` MVM op mode
-supports (7260 → AX211) comes along with it.
+(mac80211, cfg80211, nl80211) on top of a Linux kernel API shim, the same
+approach FreeBSD takes with LinuxKPI. Windows sees an NDIS 5.1 wireless
+adapter; its own wireless client lists and joins networks.
+
+Tested on hardware: **AX210 and Wireless-AC 7260 on Windows XP 32-bit**:
+WPA2-PSK, 2.4/5 GHz up to 80 MHz (354 Mb/s down), standby and hibernate,
+recovery from a card that resets itself. The 64-bit build (XP x64,
+Vista/7 x64) is not yet tested on hardware.
+
+## Supported cards
+
+Everything iwlwifi drives with its MVM op mode: Wireless-AC 3160, 3165,
+3168, 7260, 7265, 8260, 8265/8275, 9260/9162, 9560/9461/9462, Wi-Fi 6
+AX200, AX201, Wi-Fi 6E AX210, AX211 (38 PCI IDs, all in the INF). Not:
+the 1000–6000 series (iwldvm, not ported) and Wi-Fi 7 BE200 and newer
+(iwlmld).
+
+## Features
+
+* WPA/WPA2 personal and enterprise, WEP, open (the Windows client does the
+  key exchange; mac80211/firmware do the crypto)
+* Roaming between APs of the same network, band preference
+* Advanced-tab settings: channel width per band, bands, 802.11 mode,
+  transmit power, power save, aggregation, Bluetooth coexistence, roaming
+  aggressiveness, PCIe link power saving, network address
+* Standby/hibernate (NDIS power OIDs), recovery from a card that drops
+  off the bus (PCI config restored, driver re-probed)
 
 ## Layout
 
@@ -12,81 +36,74 @@ supports (7260 → AX211) comes along with it.
 upstream/              Pinned Linux sources, copied verbatim (never edited)
   iwlwifi/             drivers/net/wireless/intel/iwlwifi
   net/                 net/wireless (cfg80211, nl80211), net/mac80211
+  hwsim/               mac80211_hwsim (host tests only)
   lib/                 nlattr, rhashtable, rbtree, crypto library (AES/CCM/GCM…)
   include/             802.11 headers + pure-macro kernel headers
   VERSION              kernel version and commit
 lkpi/include/linux/…   Linux API shim headers (take priority over upstream/include)
 lkpi/include/lkpi/os.h The boundary: NT primitives the Linux side may call
 lkpi/src/os/           NT implementation of os.h (ntddk.h, no Linux headers)
-lkpi/src/linux/        Shim runtime written as Linux-side C
-lkpi/test/             Host (32-bit Linux) unit tests + fake-device probe test
+lkpi/src/linux/        Shim runtime written as Linux-side C (incl. genetlink without sockets)
+lkpi/glue/             iwlwifi-specific glue (shared-INTx check, module parameters)
+lkpi/test/             Host (32-bit Linux) tests: unit, fake-device probe, hwsim
+kernel/ndis/           axwin.sys: NDIS 5.1 miniport (miniport.c) + station logic (wlan.c)
+kernel/scantest/       axscan.sys: nl80211 scan test front end
 kernel/hello/          Toolchain smoke-test driver
 kernel/bringup/        axbringup.sys: WDM bring-up driver + "alive" test op mode
-kernel/axwin/          axwin.sys: full stack + scantest (nl80211 scan test front end)
 build/                 Build rules (kdriver.mk = Windows side, lkpi.mk = Linux side)
-tools/pecheck.py       Verifies a .sys only imports what the target Windows exports
-tools/winapi/          Export lists (ReactOS .spec files, NT 5.x ABI)
+tools/                 pecheck.py (imports vs. target Windows), lp64.py (x64),
+                       select-firmware.py, package-ndis.sh, sign-test.sh
 scripts/import-upstream.sh   Refresh upstream/ from a kernel tree
 ```
 
-## Building and testing
+## Building
 
-Needs `gcc-mingw-w64-i686`, `binutils-mingw-w64-i686`, `python3` + `pefile`,
-and for the tests a 32-bit host compiler (`gcc-multilib`).
+Needs `gcc-mingw-w64-i686` (and `gcc-mingw-w64-x86-64` for 64-bit),
+`python3` + `pefile`, `zstd`, `osslsigncode`, and for the tests a 32-bit
+host compiler (`gcc-multilib`).
 
 ```sh
-make                       # out/hello/axhello.sys, out/bringup/axbringup.sys
-make -C kernel/axwin       # out/axwin/axwin.sys (full stack)
-make check FW_DIR=<dir>    # + ABI check, unit tests, fake-device probe test
+make ndis                  # out/ndis/axwin.sys      (x86, XP and later)
+make ndis-x64              # out-x64/ndis/axwin.sys  (x64, XP x64 and later)
+make check                 # ABI check + host tests (FW_DIR: see below)
+make package FWSRC=<linux-firmware>/intel/iwlwifi FWVER=<date>
+                           # axwin-ndis.zip: both drivers (x64 test-signed),
+                           # INF, firmware of every supported card, README
 ```
 
-`FW_DIR` must contain `iwlwifi-ty-a0-gf-a0-89.ucode` from linux-firmware.
+`tools/sign-test.sh` creates a test-signing certificate once, in
+`~/.axwin-testcert` (outside the tree). 64-bit Vista/7 load the driver in
+test mode (`bcdedit /set testsigning on`); a Microsoft signature is needed
+otherwise.
 
-### What the tests cover
+## Tests
 
-* **`selftest`** (168 checks, under UBSan): GNU `printf` formats and the
-  `%p` extensions, string/`kstrto*` helpers, sort/bsearch/bitmaps,
-  kmalloc/pages/per-CPU/kmem_cache, devres, sk_buff (clone + copy-on-write,
-  paged data, pull/trim/linearize), checksums, DMA pool boundaries,
-  scatterlists, and concurrency (mutex contention across worker threads,
-  wait timeouts, ordered workqueues, completions, delayed work
-  cancel/run, timers, hrtimers, tasklets, RCU callbacks).
-* **`probe`**, run as an AX210, a 7260 and a 6205: a fake card (config space in an array, registers in memory
-  plus a tiny register model). The real iwlwifi probe binds it, loads and
-  parses the real firmware file, starts the alive test op mode, powers up
-  the device, builds the context info and DMA images, waits for ALIVE
-  (which a fake cannot send), powers down and is removed. It checks the
-  interrupt is released and that **every allocation is freed**. On the
-  7260 and 6205 the firmware upload itself needs real DMA, so those runs
-  stop at "Failed to load firmware chunk". The 6205 run also shows 32
-  command buffers left over on unbind. That is upstream iwlwifi
-  behaviour: `iwl_trans_op_mode_leave()` clears `conf.cmd_queue` (4 on
-  DVM) before the TX queues are freed.
+`make check` runs, on a 32-bit Linux host under UBSan:
 
-The host model runs each thread as its own "CPU", and any sleep at
-`DISPATCH_LEVEL` aborts. That is how the test caught an atomic-section
-imbalance (`local_bh_disable()` + `spin_lock()` released with
-`spin_unlock_bh()`) that would have hung the real driver.
+* **`selftest`**: shim primitives (printf formats, strings, bitmaps,
+  allocators, sk_buff, DMA pools, scatterlists, mutexes, workqueues,
+  timers, RCU...).
+* **`probe` / `stackprobe`**: a fake AX210/7260/6205 in memory; the real
+  iwlwifi probe binds it, loads the real firmware file and tears down
+  with every allocation freed. `stackprobe` also simulates a card reset
+  (recovery) and a standby cycle.
+* **`hwsimtest` / `ndistest`**: `mac80211_hwsim` with an AP built on
+  nl80211 (`lkpi/test/hwsim_ap.c`); `ndistest` drives `wlan.c` through
+  the same interface the NDIS miniport uses: scan, connect, data both
+  ways, CCMP/TKIP, channel width limits, settings, retry on a silent AP,
+  interface loss and reconnect, roaming between two APs.
 
-## Trying it on hardware (XP, 32-bit)
+`FW_DIR` must hold the linux-firmware files the probe tests load
+(`iwlwifi-ty-a0-gf-a0-89.ucode`, `iwlwifi-7260-17.ucode`,
+`iwlwifi-6000g2a-6.ucode`).
 
-The INF covers the AX210, AX200, 7260 and 6205. The 6205 is a DVM-era
-card: its device table is built, and the alive test registers as the DVM
-op mode too, but the real `dvm/` op mode is not ported.
+## Installing
 
-1. Build, then copy `out/bringup/axbringup.sys`,
-   `kernel/bringup/axbringup.inf` and your card's firmware into one
-   folder. The INF header lists the file names.
-2. In Device Manager, update the card's driver. Choose "Don't search, I
-   will choose the driver to install" → *Have Disk*, so Windows doesn't
-   keep Intel's own driver. XP warns
-   that the driver is unsigned. Vista/7 x86 accept it. Windows 8/10 x86
-   need test signing.
-3. Run DebugView with *Capture Kernel* enabled and watch for
-   `axwin: firmware ALIVE: status 0xcafe (OK)` or the error that replaces
-   it.
-
-The bring-up driver does nothing else: there is no network interface yet.
+From the package: Device Manager → the card → Update Driver → "Don't
+search, I will choose" → *Have Disk* → `axwin.inf`. Debug output:
+Sysinternals DebugView, *Capture Kernel*. `README.txt` in the package has
+the details, settings and log lines. `tools/axwin-cleanup.cmd` removes
+earlier test drivers.
 
 ## Design decisions
 
@@ -107,7 +124,7 @@ The bring-up driver does nothing else: there is no network interface yet.
   unit tested on a Linux host.
 * **Import checking.** `tools/pecheck.py` runs on every link. It rejects
   user-mode imports and any kernel export that XP lacks, and sets the PE
-  checksum. `axbringup.sys` imports 54 functions, all present on XP. The
+  checksum. `axwin.sys` imports 72 functions (x86) / 66 (x64), all present on XP / XP x64. The
   export lists come from ReactOS (NT 5.2 ABI), so the final word is still
   a test on real XP.
 * **Execution model.** No Linux code runs above `DISPATCH_LEVEL`, except
@@ -126,50 +143,48 @@ The bring-up driver does nothing else: there is no network interface yet.
   mechanism: a waiter list plus an on-stack `KEVENT`. Static initializers
   such as `DEFINE_MUTEX` work without constructor code. Mutexes hand off
   in FIFO order.
-* **Initcalls.** `module_init` pointers go into `.rdata$lkpi_ini_m`, which
-  the PE linker sorts between markers in `_a` and `_z`.
+* **Initcalls.** `module_init` pointers go into `.rdata$lkpi_ini_<level>`
+  (crypto library, cfg80211, mac80211, iwlwifi, op modes, front end), which
+  the PE linker sorts between markers.
+* **64-bit.** Linux code assumes `long` is pointer-sized; mingw's x64
+  `long` is 32 bits. For `ARCH=x64` each Linux-side unit is preprocessed,
+  rewritten by `tools/lp64.py` (`long` → `long long`, `UL` → `ULL`,
+  `__builtin_*l` → `*ll`) and then compiled, so the whole Linux side sees
+  a 64-bit `long`. `lkpi/os.h` uses no `long`.
 
 ## Status
 
 | Step | State |
 |---|---|
-| Toolchain, XP import checker, smoke-test `.sys` | done |
-| Shim headers; iwlwifi core + PCIe + MVM configs + `fw/` (38 files) build with 0 warnings | done |
-| Shim runtime: all 133 symbols iwlwifi needs; links with no undefined symbols | done |
-| Host unit tests + fake-device probe test (no leaks) | done |
-| `axbringup.sys` (WDM) + alive test op mode | firmware ALIVE on 7260 and AX210 (XP) |
-| cfg80211 / nl80211 / mac80211 / `mvm/` build unmodified; full driver links (54 XP imports) | done |
-| genetlink without sockets (`lkpi/genl.h`): the front end's control path | done, host-tested |
-| `axwin.sys` + scantest: bring up wlan0, scan via nl80211 | **testing on hardware** |
-| Host test of the whole stack (stackprobe; INIT firmware times out on the fake device) | done |
-| iwldvm op mode (6000-series and older) | later |
-| NDIS 5.1 layer (XP) | later |
-| NDIS 6 Native Wi-Fi layer (Vista–10) | later |
+| Toolchain, import checker, shim, host tests | done |
+| iwlwifi + MVM, mac80211, cfg80211, nl80211 build unmodified | done |
+| NDIS 5.1 miniport, XP 32-bit: scan, connect, WPA2, data | done, tested (AX210, 7260) |
+| Settings, roaming, standby/hibernate, card recovery | done (roaming host-tested only) |
+| Firmware packaging for all supported cards | done |
+| 64-bit build (XP x64, Vista/7 x64), test-signed | built, **not yet tested on hardware** |
+| NDIS 6 Native Wi-Fi miniport (Vista and later, needed for 8/10/11) | next |
+| iwldvm op mode (6000 series and older) | not planned (Intel XP drivers exist) |
 
 ## Known limitations
 
-* **Shared INTx lines.** iwlwifi's hard handler claims every interrupt, so
-  on a shared line the other device's ISR never runs. This needs an "is it
-  ours" check (read `CSR_INT`) in the front end.
-* **No MSI/MSI-X.** XP has none. On Vista+ MSI could be enabled later.
+* **No MSI/MSI-X**: XP has none; line interrupts only (shared lines are
+  handled: `lkpi/glue/iwlwifi-intx.c`).
 * **DMA bypasses the NT DMA adapter.** Physical addresses come from
-  `MmGetPhysicalAddress`, and buffers that are not physically contiguous
-  or are above the device mask are bounced. This is fine on x86 without
-  an IOMMU, but Driver Verifier's DMA checks would object.
+  `MmGetPhysicalAddress`; buffers that are not physically contiguous or
+  are above the device mask are bounced. Fine on x86/x64 without an IOMMU.
 * **No extended config space on XP**, so `pci_find_ext_capability()`
   finds nothing there.
-* `pci_reset_function()` and device removal requests are not supported.
-  Firmware-crash recovery that needs them logs a message instead.
-* `DEFINE_PER_CPU` is a plain global for now.
 * DMI, ACPI, UEFI and debugfs are stubs. Platform SAR and regulatory
-  tables are ignored, which may keep 6 GHz disabled.
+  tables are ignored, which keeps 6 GHz off.
 * `get_random_bytes()` is xoshiro mixed with the TSC: fine for the stack's
-  own needs (scan MAC randomization, sequence numbers), **not** for key
-  exchange. The supplicant must use a real CSPRNG.
-* Software crypto (`ccm(aes)`, `gcm(aes)`, `ctr(aes)`) maps onto the
-  kernel's generic C crypto library; hardware does CCMP/GCMP normally.
-* Wireless extensions, debugfs, LEDs, thermal zones, PTP and WoWLAN are not
-  built.
-* **Firmware version.** Linux 7.4 accepts exactly API 89 for the AX210
-  (`iwlwifi-ty-a0-gf-a0-89.ucode`). Updating `upstream/` will move this
-  requirement.
+  own needs, **not** for key exchange (the Windows client does that).
+* No ad hoc networks, no Wake on LAN, no 6 GHz (XP's client cannot do WPA3).
+* **Firmware API.** Each upstream update can move the firmware API range;
+  `tools/select-firmware.py` holds this tree's ranges.
+
+## Licence
+
+GPL-2.0 (`COPYING`), like the Linux code it contains (iwlwifi itself is
+dual GPL-2.0/BSD). `lkpi/test/fw/regulatory.db` is from wireless-regdb
+(ISC, see `lkpi/test/fw/LICENSE.wireless-regdb`). Firmware is not in the
+repository; the package carries Intel's firmware licence.
