@@ -57,10 +57,19 @@ under load (7260 on a passive adapter: fixed by lower transmit power).
 
 - XP 32-bit: working and tested (scan, WPA2, 80 MHz, settings,
   standby/hibernate, card recovery). Roaming: host-tested only.
-- x64 build: done, test-signed (tools/sign-test.sh, SHA-1 for Vista),
-  **not yet tested on hardware**. At start it logs "miniport block:
-  context ok, ..."; NDIS_MINIPORT_BLOCK offsets on x64 come from mingw's
-  header and are only checked at run time.
+- XP x64 SP2: working and tested (AX210, i7-6700): installs, boots with
+  the driver loaded, wireless networks detected. Same behaviour as x86 so
+  far; association/long runs have had no problems reported. Vista/7 x64
+  (test-signed, tools/sign-test.sh, SHA-1 for Vista): **not yet tested**.
+  At start the driver logs "miniport block: context ok, ...";
+  NDIS_MINIPORT_BLOCK offsets on x64 come from mingw's header and are only
+  checked at run time.
+- First x64 bugs, both x86-only assumptions in lkpi/include: NT object
+  storage (KTIMER/KDPC/KEVENT) sized for 32-bit, and `mb()` using %esp.
+  Guards: build/abi-check.mk rejects literal-sized NT object arrays (use
+  LKPI_OS_*_SIZE), and tools/pecheck.py fails an x64 link that has memory
+  operands through 32-bit registers. Other `__asm__` and fixed-size
+  buffers are worth a look when touching lkpi/.
 - Next: NDIS 6 Native Wi-Fi miniport (OID_DOT11_*, 802.11 frames) for
   Vista and later; required for Windows 8/10/11. It can reuse wlan.c
   through axw.h.
