@@ -2,7 +2,12 @@
 #ifndef _ASM_BARRIER_H
 #define _ASM_BARRIER_H
 #include <linux/compiler.h>
-#define mb()		__asm__ __volatile__("lock; addl $0,0(%%esp)" ::: "memory")
+/* the stack pointer's full width: (%esp) in 64-bit code truncates the address */
+#ifdef __x86_64__
+#define mb()		__asm__ __volatile__("lock; addl $0,0(%%rsp)" ::: "memory", "cc")
+#else
+#define mb()		__asm__ __volatile__("lock; addl $0,0(%%esp)" ::: "memory", "cc")
+#endif
 #define rmb()		mb()
 #define wmb()		mb()
 #define dma_rmb()	barrier()

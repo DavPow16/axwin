@@ -8,6 +8,7 @@
 #include <linux/cpumask.h>
 #include <linux/irqreturn.h>
 #include <linux/hardirq.h>
+#include <lkpi/os.h>	/* sizes of the NT objects */
 struct device;
 typedef irqreturn_t (*irq_handler_t)(int, void *);
 #define IRQF_SHARED		0x00000080
@@ -52,7 +53,7 @@ struct tasklet_struct {
 		void (*callback)(struct tasklet_struct *t);
 	};
 	unsigned long data;
-	u64 lkpi_kdpc[5];
+	u64 lkpi_kdpc[LKPI_OS_KDPC_SIZE / 8];
 };
 void tasklet_init(struct tasklet_struct *t, void (*func)(unsigned long), unsigned long data);
 void tasklet_setup(struct tasklet_struct *t, void (*callback)(struct tasklet_struct *));

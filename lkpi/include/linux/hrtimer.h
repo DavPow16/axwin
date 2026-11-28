@@ -5,6 +5,7 @@
 #include <linux/types.h>
 #include <linux/ktime.h>
 #include <linux/timer.h>
+#include <lkpi/os.h>	/* sizes of the NT objects */
 /* High-resolution timers on the same NT timer machinery (~1 ms resolution). */
 enum hrtimer_mode {
 	HRTIMER_MODE_ABS = 0x00, HRTIMER_MODE_REL = 0x01, HRTIMER_MODE_PINNED = 0x02,
@@ -19,8 +20,8 @@ typedef int clockid_t;
 #define CLOCK_MONOTONIC 1
 #define CLOCK_BOOTTIME 7
 struct hrtimer {
-	u64		ktimer[5];
-	u64		kdpc[5];
+	u64		ktimer[LKPI_OS_KTIMER_SIZE / 8];
+	u64		kdpc[LKPI_OS_KDPC_SIZE / 8];
 	enum hrtimer_restart (*function)(struct hrtimer *);
 	ktime_t		expires;
 	int		mode;
