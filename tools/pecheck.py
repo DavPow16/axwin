@@ -8,6 +8,8 @@ an old Windows target.
 Checks:
   * i386 or AMD64 machine, NATIVE subsystem, no TLS, no CRT-style imports
   * OS/subsystem version fields <= target (so the loader accepts it)
+  * x64: no memory operand in code addresses through a 32-bit register
+    ((%esp) etc. truncate the address; a kernel address is not below 4 GB)
   * every import comes from an allowed kernel module and is exported by
     that module on the target Windows version
 
@@ -21,6 +23,8 @@ SPDX-License-Identifier: GPL-2.0-only
 import argparse
 import os
 import re
+import shutil
+import subprocess
 import sys
 
 import pefile
@@ -81,6 +85,40 @@ def load_exports(spec_file, target, arch):
     return exports
 
 
+# AT&T memory operand with a 32-bit base or index register, e.g. 0x0(%esp)
+BAD_BASE = re.compile(r"\([^)]*%(e[a-z]{2}|r\d+d)\b[^)]*\)")
+
+
+def check_addr32(path):
+    """Findings for x64 code that addresses memory via 32-bit registers
+    (the address-size prefix; e.g. inline asm written with %esp)."""
+    objdump = shutil.which("x86_64-w64-mingw32-objdump") or shutil.which("objdump")
+    if not objdump:
+        return ["no objdump found: cannot check for 32-bit memory operands"]
+    r = subprocess.run([objdump, "-d", "-M", "att", "--no-show-raw-insn", path],
+                       capture_output=True, text=True)
+    if r.returncode:
+        return [f"objdump failed: {r.stderr.strip()}"]
+    out, fn = [], "?"
+    for line in r.stdout.splitlines():
+        m = re.match(r"^[0-9a-f]+ <(.*)>:$", line)
+        if m:
+            fn = m.group(1)
+            continue
+        parts = line.split("\t", 1)
+        if len(parts) < 2:
+            continue
+        ins = parts[1]
+        if ins.startswith("lea"):	# lea with 32-bit regs is arithmetic, not an access
+            continue
+        if BAD_BASE.search(ins):
+            out.append(f"x64 code addresses memory through a 32-bit register in {fn}: "
+                       f"{parts[0].strip()} {ins.strip()}")
+            if len(out) >= 20:
+                break
+    return out
+
+
 def checksum_fix(path):
     pe = pefile.PE(path)
     pe.OPTIONAL_HEADER.CheckSum = pe.generate_checksum()
@@ -138,6 +176,9 @@ def main():
                 errors.append(f"{dll}!{name} is not exported on "
                               f"target 0x{target:x}")
     pe.close()
+
+    if arch == "x64":
+        errors += check_addr32(args.image)
 
     if args.fix_checksum and not errors:
         checksum_fix(args.image)

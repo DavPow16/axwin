@@ -6,6 +6,7 @@
 #include <linux/list.h>
 #include <linux/spinlock.h>
 #include <linux/sched.h>
+#include <lkpi/os.h>	/* sizes of the NT objects */
 /*
  * Wait queues: each sleeper puts an lkpi_waiter (with an on-stack NT
  * event) on the queue; wake_up() signals and dequeues them.
@@ -14,7 +15,7 @@ struct lkpi_waiter {
 	struct list_head	entry;
 	void			*task;
 	int			queued;
-	u32			kevent[4] __aligned(8);	/* KEVENT */
+	u64			kevent[LKPI_OS_KEVENT_SIZE / 8];	/* KEVENT */
 };
 struct wait_queue_head {
 	spinlock_t		lock;

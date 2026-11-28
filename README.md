@@ -8,8 +8,8 @@ adapter; its own wireless client lists and joins networks.
 
 Tested on hardware: **AX210 and Wireless-AC 7260 on Windows XP 32-bit**:
 WPA2-PSK, 2.4/5 GHz up to 80 MHz (354 Mb/s down), standby and hibernate,
-recovery from a card that resets itself. The 64-bit build (XP x64,
-Vista/7 x64) is not yet tested on hardware.
+recovery from a card that resets itself. **Windows XP x64** (AX210)
+works the same way. The Vista/7 64-bit build is not yet tested on hardware.
 
 ## Supported cards
 
@@ -51,7 +51,7 @@ kernel/scantest/       axscan.sys: nl80211 scan test front end
 kernel/hello/          Toolchain smoke-test driver
 kernel/bringup/        axbringup.sys: WDM bring-up driver + "alive" test op mode
 build/                 Build rules (kdriver.mk = Windows side, lkpi.mk = Linux side)
-tools/                 pecheck.py (imports vs. target Windows), lp64.py (x64),
+tools/                 pecheck.py (imports vs. target Windows; x64 code sanity), lp64.py (x64),
                        select-firmware.py, package-ndis.sh, sign-test.sh
 scripts/import-upstream.sh   Refresh upstream/ from a kernel tree
 ```
@@ -161,7 +161,7 @@ earlier test drivers.
 | NDIS 5.1 miniport, XP 32-bit: scan, connect, WPA2, data | done, tested (AX210, 7260) |
 | Settings, roaming, standby/hibernate, card recovery | done (roaming host-tested only) |
 | Firmware packaging for all supported cards | done |
-| 64-bit build (XP x64, Vista/7 x64), test-signed | built, **not yet tested on hardware** |
+| 64-bit build, test-signed | XP x64: done, tested (AX210). Vista/7 x64: built, **not yet tested** |
 | NDIS 6 Native Wi-Fi miniport (Vista and later, needed for 8/10/11) | next |
 | iwldvm op mode (6000 series and older) | not planned (Intel XP drivers exist) |
 

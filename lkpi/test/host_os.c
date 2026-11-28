@@ -117,7 +117,7 @@ void lkpi_os_unmap_io(void *va, lkpi_os_size_t len)
 	if (va != lkpi_test_mmio)
 		free(va);
 }
-unsigned long lkpi_os_total_pages(void) { return 131072; }
+lkpi_os_size_t lkpi_os_total_pages(void) { return 131072; }
 
 /* ---- IRQL / CPUs ---- */
 unsigned char lkpi_os_irql(void) { return t_irql; }
@@ -245,7 +245,7 @@ void lkpi_os_sleep(lkpi_os_s64 t)
 
 	nanosleep(&ts, NULL);
 }
-void lkpi_os_stall_us(unsigned long us) { usleep(us); }
+void lkpi_os_stall_us(unsigned int us) { usleep(us); }
 
 /* ---- DPCs (one DPC thread) and timers (one polling thread) ---- */
 struct hdpc {
@@ -285,7 +285,7 @@ struct htimer {
 	struct htimer *next;
 	int armed;
 	long long due_ns;
-	unsigned long period_ms;
+	unsigned int period_ms;
 	void *kdpc;
 };
 static struct htimer *timers;
@@ -390,7 +390,7 @@ void lkpi_os_timer_init(void *ktimer)
 	pthread_mutex_unlock(&g_lock);
 	start_threads();
 }
-int lkpi_os_timer_set(void *ktimer, void *kdpc, lkpi_os_s64 due, unsigned long period_ms)
+int lkpi_os_timer_set(void *ktimer, void *kdpc, lkpi_os_s64 due, unsigned int period_ms)
 {
 	struct htimer *t = *(struct htimer **)ktimer;
 	int was;

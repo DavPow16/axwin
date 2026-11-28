@@ -6,10 +6,11 @@
 #include <linux/list.h>
 #include <linux/jiffies.h>
 #include <linux/container_of.h>
+#include <lkpi/os.h>	/* sizes of the NT objects */
 /* Backed by an NT KTIMER + KDPC; callbacks run at DISPATCH_LEVEL. */
 struct timer_list {
-	u64		ktimer[5];	/* KTIMER (40 bytes) */
-	u64		kdpc[5];	/* KDPC + callback (40 bytes) */
+	u64		ktimer[LKPI_OS_KTIMER_SIZE / 8];	/* KTIMER */
+	u64		kdpc[LKPI_OS_KDPC_SIZE / 8];		/* KDPC + callback */
 	void		(*function)(struct timer_list *);
 	unsigned long	expires;
 	u32		flags;		/* TIMER_* | LKPI_TIMER_READY */
